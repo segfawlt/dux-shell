@@ -47,7 +47,7 @@ FocusScope {
 
     required property var host
 
-    property bool live: Window.window?.visible ?? false
+    readonly property bool live: (hostOpen || visible) && (Window.window?.visible ?? false)
     readonly property bool hostOpen: host.shouldBeVisible ?? false
     property bool audioRefHeld: false
     property bool batteryRefHeld: false
@@ -1141,7 +1141,7 @@ FocusScope {
                         editMode: root.host.editMode
                         configIndex: root.configIndex
                         model: widgetModel
-                        live: root.host.shouldBeVisible && shown
+                        live: (root.hostOpen || root.live) && (shown || carried)
                         expandedSection: holdsBand ? detailBand.shownSection : ""
                         bandHeight: holdsBand ? detailBand.height : 0
                         bandTargetHeight: holdsBand ? detailBand.targetHeight : 0

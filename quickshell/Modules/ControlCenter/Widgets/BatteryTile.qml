@@ -7,8 +7,6 @@ import qs.Widgets
 CcTile {
     id: root
 
-    property bool live: Window.window?.visible ?? false
-    property bool batteryRefHeld: false
     readonly property bool available: BatteryService.batteryAvailable
     readonly property bool profileMode: !available && !BatteryService.hasPeripherals && PowerProfileWatcher.available
     readonly property string meterStyle: widgetData?.batteryStyle ?? "icon"
@@ -42,20 +40,11 @@ CcTile {
     }
     denseTitle: available && !showsMeter ? I18n.tr("Battery") + ` • ${BatteryService.displayBatteryLevelText}%` : ""
 
-    function syncBatteryRef(wanted) {
-        if (wanted === batteryRefHeld)
-            return;
-        batteryRefHeld = wanted;
-        if (wanted) {
-            BatteryService.addRef();
-            return;
-        }
-        BatteryService.removeRef();
+    Ref {
+        service: BatteryService
+        active: root.live && (root.Window.window?.visible ?? false)
     }
 
-    onLiveChanged: syncBatteryRef(live)
-    Component.onCompleted: syncBatteryRef(live)
-    Component.onDestruction: syncBatteryRef(false)
     active: available && (BatteryService.isCharging || BatteryService.isPluggedIn) && !showsMeter
     bodyContent: showsMeter && compact ? meterPill : null
     iconContent: showsMeter && !compact ? meterIcon : null

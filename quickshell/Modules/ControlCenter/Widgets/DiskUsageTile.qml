@@ -68,7 +68,7 @@ CcTile {
     Ref {
         service: DgopService
         modules: ["diskmounts"]
-        active: root.live && root.visible && (root.Window.window?.visible ?? false)
+        active: root.live && (root.Window.window?.visible ?? false)
     }
 
     onClicked: expandClicked()

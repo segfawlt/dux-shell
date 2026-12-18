@@ -11,7 +11,7 @@ CcTile {
     readonly property bool adapterOn: !!(BluetoothService.available && adapter && adapter.enabled)
 
     readonly property var primaryDevice: {
-        if (!live || !adapterOn || !adapter.devices)
+        if (!adapterOn || !adapter.devices)
             return null;
         return adapter.devices.values.find(dev => dev && (dev.paired || dev.trusted) && dev.connected) || null;
     }
@@ -30,6 +30,7 @@ CcTile {
 
     Ref {
         service: BatteryService
+        active: root.live && root.adapterOn && (root.Window.window?.visible ?? false)
     }
     title: {
         if (!BluetoothService.available)
