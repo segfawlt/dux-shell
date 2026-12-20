@@ -310,6 +310,32 @@ Item {
                         })
                 }
 
+                SettingsSliderRow {
+                    id: barAutoHideTriggerRow
+                    settingKey: "barAutoHideTriggerSize"
+                    tags: ["autohide", "auto-hide", "detection", "trigger", "edge", "hover", "reveal", "border", "monitor"]
+                    visible: (bar.selectedBarConfig?.autoHide ?? false) && !bar.islandShadowsSelectedBar && (!bar.selectedBarIsIsland || dankBarTab.selectedIslandOverlay)
+                    resetStore: bar
+                    resetKeys: ["autoHideTriggerSize"]
+                    text: I18n.tr("Detection size", "bar and dock auto-hide edge detection thickness slider")
+                    description: I18n.tr("Edge hover depth that reveals the hidden surface", "bar and dock auto-hide detection size slider description")
+                    value: bar.selectedBarConfig?.autoHideTriggerSize ?? 1
+                    minimum: 1
+                    maximum: 24
+                    unit: "px"
+                    function previewScreenName() {
+                        return dankBarTab.QsWindow.window?.screen?.name || CompositorService.getFocusedScreenName();
+                    }
+                    onSliderValueChanged: newValue => SettingsUiState.previewAutoHideTrigger("bar", bar.selectedBarId, newValue, previewScreenName(), dragging)
+                    onSliderDragFinished: finalValue => {
+                        SettingsData.updateBarConfig(bar.selectedBarId, {
+                            autoHideTriggerSize: finalValue
+                        });
+                        SettingsUiState.previewAutoHideTrigger("bar", bar.selectedBarId, finalValue, previewScreenName(), false);
+                    }
+                    onResetRequested: SettingsUiState.previewAutoHideTrigger("bar", bar.selectedBarId, 1, previewScreenName(), false)
+                }
+
                 SettingsToggleRow {
                     settingKey: "barAutoHideStrict"
                     visible: (bar.selectedBarConfig?.autoHide ?? false) && !bar.islandShadowsSelectedBar && (!bar.selectedBarIsIsland || dankBarTab.selectedIslandOverlay)

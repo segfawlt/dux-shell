@@ -1961,6 +1961,7 @@ var LOCAL_SPEC = {
                 autoHide: false,
                 autoHideStrict: false,
                 autoHideDelay: 250,
+                autoHideTriggerSize: 1,
                 showOnWindowsOpen: false,
                 openOnOverview: false,
                 visible: true,

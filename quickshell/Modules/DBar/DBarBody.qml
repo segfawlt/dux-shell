@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Common/AutoHideTriggerGeometry.js" as AutoHideTriggerGeometry
 import Quickshell
 import Quickshell.Wayland
 import qs.Common
@@ -1072,7 +1073,8 @@ Item {
         readonly property bool effectiveVisible: (barConfig?.visible ?? true) || inOverviewWithShow || topBarCore.islandPinsReveal
         readonly property bool showing: effectiveVisible && (topBarCore.reveal || inOverviewWithShow)
 
-        readonly property int maskThickness: showing ? barThickness : 1
+        readonly property int triggerThickness: AutoHideTriggerGeometry.clampThickness(barConfig?.autoHideTriggerSize, barThickness)
+        readonly property int maskThickness: showing ? barThickness : triggerThickness
 
         x: {
             if (!axis.isVertical) {
@@ -1104,6 +1106,54 @@ Item {
         }
         width: axis.isVertical ? maskThickness : Math.max(0, parent.width - barWindow.lengthPaddingStartPx - barWindow.lengthPaddingEndPx - barWindow.taskbarStartInset - barWindow.taskbarEndInset)
         height: axis.isVertical ? Math.max(0, parent.height - barWindow.lengthPaddingStartPx - barWindow.lengthPaddingEndPx - barWindow.taskbarStartInset - barWindow.taskbarEndInset) : maskThickness
+    }
+
+    QtObject {
+        id: barTriggerPreviewReporter
+
+        property string reportedId: ""
+        property string reportedScreen: ""
+        readonly property string targetId: barWindow._barId
+        readonly property string screenName: barWindow.screenName
+        readonly property bool active: SettingsUiState.triggerPreviewVisible && SettingsUiState.triggerPreviewKind === "bar" && SettingsUiState.triggerPreviewId === targetId && screenName !== "" && !!barWindow.screen
+        readonly property string side: active ? SettingsData.positionToSide(barWindow.barPos) : ""
+        readonly property int spanStart: {
+            if (!active)
+                return 0;
+            const origin = barWindow.hostWindow?.anchors ? ShellLayout.surfaceOrigin(barWindow.screen, barWindow.hostWindow.width, barWindow.hostWindow.height, barWindow.hostWindow.anchors, barWindow.hostWindow.margins) : {
+                "x": 0,
+                "y": 0
+            };
+            return Math.round(barWindow.axis.isVertical ? origin.y + barWindow.hostOffsetY + inputMask.y : origin.x + barWindow.hostOffsetX + inputMask.x);
+        }
+        readonly property int spanSize: active ? Math.round(barWindow.axis.isVertical ? inputMask.height : inputMask.width) : 0
+        readonly property int maxThickness: active ? inputMask.barThickness : 0
+
+        function sync() {
+            if (reportedScreen && (!active || reportedId !== targetId || reportedScreen !== screenName)) {
+                SettingsUiState.clearTriggerGeometry("bar", reportedId, reportedScreen);
+                reportedId = "";
+                reportedScreen = "";
+            }
+            if (!active)
+                return;
+            reportedId = targetId;
+            reportedScreen = screenName;
+            SettingsUiState.reportTriggerGeometry("bar", targetId, screenName, side, spanStart, spanSize, maxThickness);
+        }
+
+        onActiveChanged: sync()
+        onTargetIdChanged: sync()
+        onScreenNameChanged: sync()
+        onSideChanged: sync()
+        onSpanStartChanged: sync()
+        onSpanSizeChanged: sync()
+        onMaxThicknessChanged: sync()
+
+        Component.onDestruction: {
+            if (reportedScreen)
+                SettingsUiState.clearTriggerGeometry("bar", reportedId, reportedScreen);
+        }
     }
 
     readonly property bool clickThroughEnabled: barConfig?.clickThrough ?? false
@@ -1215,7 +1265,7 @@ Item {
 
         function inEdgeStrip(x, y) {
             const band = barWindow.isVertical ? topBarMouseArea.width : topBarMouseArea.height;
-            const strip = Math.max(8, band * 0.15);
+            const strip = Math.max(inputMask.triggerThickness, 8, band * 0.15);
             switch (barPos) {
             case SettingsData.Position.Bottom:
                 return y >= band - strip;

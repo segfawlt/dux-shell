@@ -3494,6 +3494,36 @@
     "conditionKey": "islandEnabled"
   },
   {
+    "section": "barAutoHideTriggerSize",
+    "label": "Detection size",
+    "tabIndex": 3,
+    "category": "General",
+    "keywords": [
+      "auto-hide",
+      "autohide",
+      "bar",
+      "border",
+      "depth",
+      "detection",
+      "edge",
+      "general",
+      "hidden",
+      "hover",
+      "monitor",
+      "panel",
+      "reveal",
+      "reveals",
+      "size",
+      "statusbar",
+      "surface",
+      "taskbar",
+      "topbar",
+      "trigger"
+    ],
+    "parentLabel": "Bar",
+    "description": "Edge hover depth that reveals the hidden surface"
+  },
+  {
     "section": "barDisplay",
     "label": "Displays",
     "tabIndex": 3,
@@ -5141,6 +5171,36 @@
       "taskbar"
     ],
     "parentLabel": "Dock",
+    "conditionKey": "dockEnabled"
+  },
+  {
+    "section": "dockAutoHideTriggerSize",
+    "label": "Detection size",
+    "tabIndex": 5,
+    "category": "General",
+    "keywords": [
+      "auto-hide",
+      "autohide",
+      "border",
+      "depth",
+      "detection",
+      "dock",
+      "edge",
+      "general",
+      "hidden",
+      "hover",
+      "launcher bar",
+      "monitor",
+      "panel",
+      "reveal",
+      "reveals",
+      "size",
+      "surface",
+      "taskbar",
+      "trigger"
+    ],
+    "parentLabel": "Dock",
+    "description": "Edge hover depth that reveals the hidden surface",
     "conditionKey": "dockEnabled"
   },
   {

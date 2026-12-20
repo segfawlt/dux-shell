@@ -7,6 +7,7 @@ import qs.Modules.SurfaceWidgets
 import qs.Modules.DBar
 import qs.Modules.DBar.Widgets as BarWidgets
 import "../../Common/settings/DockConfig.js" as DockConfig
+import "../../Common/AutoHideTriggerGeometry.js" as AutoHideTriggerGeometry
 
 FocusScope {
     id: dock
@@ -511,6 +512,66 @@ FocusScope {
     readonly property real blurHeight: dock.hasApps && (dock.reveal || dock.slideRunning) ? dockBackground.height : 0
     readonly property real blurRadius: dock.animatedSurfaceRadius
 
+    readonly property int maxTriggerThickness: Math.max(1, Math.floor(Theme.px(dockGeometry.motionThickness, _dpr)))
+    readonly property int triggerThickness: AutoHideTriggerGeometry.clampThickness(dock.config?.autoHideTriggerSize, dock.maxTriggerThickness)
+
+    QtObject {
+        id: dockTriggerPreviewReporter
+
+        property string reportedId: ""
+        property string reportedScreen: ""
+        readonly property string dockId: dock.config?.id ?? ""
+        readonly property string screenName: dock._dockScreenName
+        readonly property bool active: SettingsUiState.triggerPreviewVisible && SettingsUiState.triggerPreviewKind === "dock" && SettingsUiState.triggerPreviewId === dockId && screenName !== "" && !!dock.screen
+        readonly property string side: active ? dock.connectedBarSide : ""
+        readonly property int spanSize: {
+            if (!active)
+                return 0;
+            const hoverSpan = Math.min(dockBackground.targetPrimary + dock.hoverPad * 2, dock.availablePrimary + dock.notchRadius * 2);
+            return Math.max(0, Math.round(hoverSpan));
+        }
+        readonly property int spanStart: {
+            if (!active)
+                return 0;
+            const host = dock.hostWindow;
+            const origin = host?.anchors ? ShellLayout.surfaceOrigin(dock.screen, host.width, host.height, host.anchors, host.margins) : {
+                "x": dock._dockWindowOriginX(),
+                "y": dock._dockWindowOriginY()
+            };
+            const hoverSpan = Math.min(dockBackground.targetPrimary + dock.hoverPad * 2, dock.availablePrimary + dock.notchRadius * 2);
+            const containerExtent = dock.isVertical ? dock.height : dock.width;
+            const localStart = Math.round((containerExtent - hoverSpan + dock.primaryStartInset - dock.primaryEndInset) / 2);
+            return Math.round((dock.isVertical ? origin.y : origin.x) + localStart);
+        }
+        readonly property int maxThickness: active ? dock.maxTriggerThickness : 0
+
+        function sync() {
+            if (reportedScreen && (!active || reportedId !== dockId || reportedScreen !== screenName)) {
+                SettingsUiState.clearTriggerGeometry("dock", reportedId, reportedScreen);
+                reportedId = "";
+                reportedScreen = "";
+            }
+            if (!active)
+                return;
+            reportedId = dockId;
+            reportedScreen = screenName;
+            SettingsUiState.reportTriggerGeometry("dock", dockId, screenName, side, spanStart, spanSize, maxThickness);
+        }
+
+        onActiveChanged: sync()
+        onDockIdChanged: sync()
+        onScreenNameChanged: sync()
+        onSideChanged: sync()
+        onSpanStartChanged: sync()
+        onSpanSizeChanged: sync()
+        onMaxThicknessChanged: sync()
+
+        Component.onDestruction: {
+            if (reportedScreen)
+                SettingsUiState.clearTriggerGeometry("dock", reportedId, reportedScreen);
+        }
+    }
+
     Item {
         id: maskItem
         visible: false
@@ -531,7 +592,8 @@ FocusScope {
                 return dockCore.x + dockMouseArea.x - (expanded ? borderThickness : 0);
             if (!atEndEdge)
                 return 0;
-            return expanded ? Math.min(bodyX - innerReach, dock.width - 1) : dock.width - 1;
+            const edgeX = Math.max(0, dock.width - dock.triggerThickness);
+            return expanded ? Math.min(bodyX - innerReach, edgeX) : edgeX;
         }
         y: {
             if (chrome) {
@@ -544,7 +606,8 @@ FocusScope {
                 return dockCore.y + dockMouseArea.y - (expanded ? borderThickness : 0);
             if (!atEndEdge)
                 return 0;
-            return expanded ? Math.min(bodyY - innerReach, dock.height - 1) : dock.height - 1;
+            const edgeY = Math.max(0, dock.height - dock.triggerThickness);
+            return expanded ? Math.min(bodyY - innerReach, edgeY) : edgeY;
         }
         width: {
             if (dock.hiddenForFullscreen && !expanded)
@@ -554,8 +617,8 @@ FocusScope {
             if (!isVertical)
                 return dockMouseArea.width + (expanded ? borderThickness * 2 : 0);
             if (!expanded)
-                return 1;
-            return atEndEdge ? dock.width - x : Math.max(bodyX + dockBackground.width + innerReach, 1);
+                return dock.triggerThickness;
+            return atEndEdge ? dock.width - x : Math.max(bodyX + dockBackground.width + innerReach, dock.triggerThickness);
         }
         height: {
             if (dock.hiddenForFullscreen && !expanded)
@@ -565,8 +628,8 @@ FocusScope {
             if (isVertical)
                 return dockMouseArea.height + (expanded ? borderThickness * 2 : 0);
             if (!expanded)
-                return 1;
-            return atEndEdge ? dock.height - y : Math.max(bodyY + dockBackground.height + innerReach, 1);
+                return dock.triggerThickness;
+            return atEndEdge ? dock.height - y : Math.max(bodyY + dockBackground.height + innerReach, dock.triggerThickness);
         }
     }
 
@@ -674,11 +737,11 @@ FocusScope {
                     const h = dockBackground.height;
                     return Math.min(h + dock.hoverPad * 2, dock.availablePrimary + dock.notchRadius * 2);
                 }
-                return dock.reveal ? Theme.px(dockGeometry.motionThickness, _dpr) : 1;
+                return dock.reveal ? Theme.px(dockGeometry.motionThickness, _dpr) : dock.triggerThickness;
             }
             width: {
                 if (dock.isVertical) {
-                    return dock.reveal ? Theme.px(dockGeometry.motionThickness, _dpr) : 1;
+                    return dock.reveal ? Theme.px(dockGeometry.motionThickness, _dpr) : dock.triggerThickness;
                 }
                 const w = dockBackground.width;
                 return Math.min(w + dock.hoverPad * 2, dock.availablePrimary + dock.notchRadius * 2);

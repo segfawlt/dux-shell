@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import qs.Common
 import qs.Services
+import "AutoHideTriggerGeometry.js" as AutoHideTriggerGeometry
 
 Singleton {
     id: root
@@ -107,5 +108,129 @@ Singleton {
         function onBarConfigsChanged() {
             root.normalizeSelectedBar();
         }
+    }
+
+    property bool triggerPreviewVisible: false
+    property bool triggerPreviewActive: false
+    property string triggerPreviewKind: ""
+    property string triggerPreviewId: ""
+    property int triggerPreviewPx: AutoHideTriggerGeometry.DEFAULT_PX
+    property string triggerPreviewPreferredScreen: ""
+    property var triggerPreviewReported: ({})
+
+    readonly property var _emptyTriggerRect: ({
+            "side": "top",
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+        })
+
+    readonly property string triggerPreviewScreenName: {
+        if (!triggerPreviewVisible)
+            return "";
+        const config = triggerPreviewKind === "dock" ? SettingsData.getDockConfig(triggerPreviewId) : SettingsData.getBarConfig(triggerPreviewId);
+        const covered = config ? ShellLayout.assignedScreens(config).map(screen => screen.name) : [];
+        const all = ShellLayout.realScreens.map(screen => screen.name);
+        return AutoHideTriggerGeometry.pickPreviewScreen(triggerPreviewPreferredScreen, triggerPreviewReported, covered, all);
+    }
+
+    readonly property var triggerPreviewRect: {
+        if (!triggerPreviewVisible || !triggerPreviewScreenName)
+            return _emptyTriggerRect;
+        const screen = ShellLayout.screenForName(triggerPreviewScreenName);
+        if (!screen)
+            return _emptyTriggerRect;
+        const reported = AutoHideTriggerGeometry.hasOwn(triggerPreviewReported, triggerPreviewScreenName) ? triggerPreviewReported[triggerPreviewScreenName] : null;
+        if (reported) {
+            return AutoHideTriggerGeometry.edgeStripRect({
+                screenWidth: screen.width,
+                screenHeight: screen.height,
+                side: reported.side,
+                spanStart: reported.spanStart,
+                spanSize: reported.spanSize,
+                triggerPx: triggerPreviewPx,
+                maxThickness: reported.maxThickness
+            });
+        }
+        const config = triggerPreviewKind === "dock" ? SettingsData.getDockConfig(triggerPreviewId) : SettingsData.getBarConfig(triggerPreviewId);
+        const side = AutoHideTriggerGeometry.sideFromPosition(config?.position ?? 0);
+        const isVertical = side === "left" || side === "right";
+        const fallback = AutoHideTriggerGeometry.fallbackSpan(config, isVertical ? screen.height : screen.width);
+        return AutoHideTriggerGeometry.edgeStripRect({
+            screenWidth: screen.width,
+            screenHeight: screen.height,
+            side: side,
+            spanStart: fallback.spanStart,
+            spanSize: fallback.spanSize,
+            triggerPx: triggerPreviewPx,
+            maxThickness: AutoHideTriggerGeometry.MAX_PX
+        });
+    }
+
+    Timer {
+        id: triggerPreviewHoldTimer
+        interval: Timing.settleSlow
+        repeat: false
+        onTriggered: root.triggerPreviewActive = false
+    }
+
+    Timer {
+        id: triggerPreviewUnloadTimer
+        interval: Theme.expressiveDurations.expressiveFastEffects + Timing.settleShort
+        repeat: false
+        onTriggered: {
+            if (root.triggerPreviewActive)
+                return;
+            root.triggerPreviewVisible = false;
+            root.triggerPreviewReported = ({});
+        }
+    }
+
+    onTriggerPreviewActiveChanged: {
+        if (!triggerPreviewActive && triggerPreviewVisible)
+            triggerPreviewUnloadTimer.restart();
+    }
+
+    function previewAutoHideTrigger(kind, targetId, pxValue, preferredScreenName, holding) {
+        if (!kind || !targetId)
+            return;
+        if (triggerPreviewKind !== kind || triggerPreviewId !== targetId)
+            triggerPreviewReported = ({});
+        triggerPreviewKind = kind;
+        triggerPreviewId = targetId;
+        triggerPreviewPx = AutoHideTriggerGeometry.normalizePx(pxValue);
+        triggerPreviewPreferredScreen = preferredScreenName || CompositorService.getFocusedScreenName() || "";
+        triggerPreviewUnloadTimer.stop();
+        triggerPreviewVisible = true;
+        triggerPreviewActive = true;
+        if (holding)
+            triggerPreviewHoldTimer.stop();
+        else
+            triggerPreviewHoldTimer.restart();
+    }
+
+    function reportTriggerGeometry(kind, targetId, screenName, side, spanStart, spanSize, maxThickness) {
+        if (!triggerPreviewVisible || triggerPreviewKind !== kind || triggerPreviewId !== targetId || !screenName || screenName === "__proto__")
+            return;
+        const prev = AutoHideTriggerGeometry.hasOwn(triggerPreviewReported, screenName) ? triggerPreviewReported[screenName] : null;
+        if (prev && prev.side === side && prev.spanStart === spanStart && prev.spanSize === spanSize && prev.maxThickness === maxThickness)
+            return;
+        triggerPreviewReported = Object.assign({}, triggerPreviewReported, {
+            [screenName]: {
+                "side": side,
+                "spanStart": spanStart,
+                "spanSize": spanSize,
+                "maxThickness": maxThickness
+            }
+        });
+    }
+
+    function clearTriggerGeometry(kind, targetId, screenName) {
+        if (!screenName || triggerPreviewKind !== kind || triggerPreviewId !== targetId || !AutoHideTriggerGeometry.hasOwn(triggerPreviewReported, screenName))
+            return;
+        const next = Object.assign({}, triggerPreviewReported);
+        delete next[screenName];
+        triggerPreviewReported = next;
     }
 }

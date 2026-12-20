@@ -81,6 +81,11 @@ Item {
     }
 
     LazyLoader {
+        active: SettingsUiState.triggerPreviewVisible
+        source: "Modules/Settings/Widgets/AutoHideTriggerPreview.qml"
+    }
+
+    LazyLoader {
         id: desktopContextMenuLoader
         active: false
         source: "Modules/DesktopContextMenu.qml"

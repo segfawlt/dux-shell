@@ -29,6 +29,7 @@ function create(id, name) {
         transparency: 1,
         followInterfaceStyle: true,
         autoHide: false,
+        autoHideTriggerSize: 1,
         smartAutoHide: true,
         useOverlayLayer: false,
         editOnRightClick: false,
@@ -111,6 +112,7 @@ function normalize(configs, presets) {
         for (const key of ["spacing", "margin"])
             result[key] = bounded(result[key], defaults[key], 0, 128);
         result.bottomGap = bounded(result.bottomGap, defaults.bottomGap, -128, 128);
+        result.autoHideTriggerSize = Math.round(bounded(result.autoHideTriggerSize, defaults.autoHideTriggerSize, 1, 24));
         for (const key of ["transparency", "borderOpacity", "launcherLogoBrightness"])
             result[key] = bounded(result[key], 1, 0, 1);
         for (const key of ["maxVisibleApps", "maxVisibleRunningApps"])

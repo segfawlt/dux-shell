@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Common
 import qs.Services
 import qs.DCommon.Widgets
@@ -99,6 +100,30 @@ Item {
                             dock.setOption("smartAutoHide", false);
                         dock.setOption("autoHide", checked);
                     }
+                }
+
+                SettingsSliderRow {
+                    id: dockAutoHideTriggerRow
+                    settingKey: "dockAutoHideTriggerSize"
+                    tags: ["dock", "autohide", "auto-hide", "detection", "trigger", "edge", "hover", "reveal", "border", "monitor"]
+                    visible: (dock.config?.autoHide ?? false) || dock.smartAutoHideActive
+                    resetStore: dock
+                    resetKeys: ["autoHideTriggerSize"]
+                    text: I18n.tr("Detection size", "bar and dock auto-hide edge detection thickness slider")
+                    description: I18n.tr("Edge hover depth that reveals the hidden surface", "bar and dock auto-hide detection size slider description")
+                    value: dock.config?.autoHideTriggerSize ?? 1
+                    minimum: 1
+                    maximum: 24
+                    unit: "px"
+                    function previewScreenName() {
+                        return root.QsWindow.window?.screen?.name || CompositorService.getFocusedScreenName();
+                    }
+                    onSliderValueChanged: newValue => SettingsUiState.previewAutoHideTrigger("dock", dock.selectedDockId, newValue, previewScreenName(), dragging)
+                    onSliderDragFinished: finalValue => {
+                        dock.setOption("autoHideTriggerSize", finalValue);
+                        SettingsUiState.previewAutoHideTrigger("dock", dock.selectedDockId, finalValue, previewScreenName(), false);
+                    }
+                    onResetRequested: SettingsUiState.previewAutoHideTrigger("dock", dock.selectedDockId, 1, previewScreenName(), false)
                 }
 
                 SettingsToggleRow {
