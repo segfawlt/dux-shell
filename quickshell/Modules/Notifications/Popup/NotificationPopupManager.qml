@@ -7,6 +7,7 @@ import qs.Common
 import qs.Modules.Notifications
 import qs.Services
 import qs.Widgets
+import "../../../Common/NotificationDockClearance.js" as NotificationDockClearance
 
 DIdleSurface {
     id: manager
@@ -62,7 +63,48 @@ DIdleSurface {
     readonly property bool stackLeft: popupPosition === SettingsData.Position.Left || popupPosition === SettingsData.Position.Bottom
     readonly property real cardWidth: modelData ? Math.min(NotificationMetrics.popupWidth, Math.max(NotificationMetrics.popupMinWidth, modelData.width * NotificationMetrics.popupScreenRatio)) : NotificationMetrics.popupWidth
     readonly property real shadowPad: Theme.elevationEnabled && SettingsData.notificationPopupShadowEnabled ? Theme.snap(NotificationMetrics.popupShadowPad, dpr) : 0
-    // Covers every side margin NotificationPopup can pick: frame inset plus corner clearance, frame gap, or the adjacent bar.
+    readonly property bool frameVisibleWithoutConnectedChrome: CompositorService.frameWindowVisibleForScreen(manager.modelData) && !notificationConnectedMode
+    readonly property real dockTopMargin: _dockEdgeMargin("top")
+    readonly property real dockBottomMargin: _dockEdgeMargin("bottom")
+    readonly property real dockLeftMargin: _dockEdgeMargin("left")
+    readonly property real dockRightMargin: _dockEdgeMargin("right")
+    readonly property bool dockDetachesBarSide: _dockMarginForSide(notifBarSide) > 0
+
+    function _dockEdgeMargin(side) {
+        if (!modelData)
+            return 0;
+        const config = SettingsData.dockConfigForScreenEdge(modelData, side);
+        if (!config?.enabled)
+            return 0;
+        return NotificationDockClearance.dockEdgeMarginPx({
+            config: config,
+            usesNotch: SettingsData.dockUsesNotch(modelData, config),
+            px: value => Theme.px(value, dpr),
+            popupDistance: Theme.popupDistance,
+            frameVisible: frameVisibleWithoutConnectedChrome,
+            connectedFrameMode: notificationConnectedMode,
+            connectedFrameInsetPx: _frameEdgeInset(side),
+            floatingFrameInsetPx: Math.max(0, Math.round(Theme.px(SettingsData.frameThickness, dpr))),
+            connectedCornerPx: Theme.px(Theme.connectedCornerRadius, dpr)
+        });
+    }
+
+    function _dockMarginForSide(side) {
+        switch (side) {
+        case "top":
+            return dockTopMargin;
+        case "bottom":
+            return dockBottomMargin;
+        case "left":
+            return dockLeftMargin;
+        case "right":
+            return dockRightMargin;
+        default:
+            return 0;
+        }
+    }
+
+    // Covers every side margin NotificationPopup can pick: frame inset plus corner clearance, frame gap, adjacent bar, or dock.
     readonly property real stackEdgeMargin: {
         if (stackCentered || !modelData)
             return 0;
@@ -74,7 +116,7 @@ DIdleSurface {
             screenPreferences: [modelData.name],
             autoHide: false
         }, true);
-        return Math.max(inset + cornerClear, inset + Theme.popupDistance, stackLeft ? bars.leftBar : bars.rightBar);
+        return Math.max(inset + cornerClear, inset + Theme.popupDistance, stackLeft ? bars.leftBar : bars.rightBar, _dockMarginForSide(side));
     }
     readonly property bool closeGapNotifications: notificationConnectedMode && SettingsData.frameCloseGaps
     readonly property string notifBarSide: {
@@ -395,7 +437,7 @@ DIdleSurface {
             edge: r.y + r.height,
             dx: 0
         };
-        const fitsBelow = base + offset + height <= modelData.height - _frameEdgeInset("bottom");
+        const fitsBelow = base + offset + height <= modelData.height - Math.max(_frameEdgeInset("bottom"), dockBottomMargin);
         if (fitsBelow && !_heldBeside)
             return below;
         const dx = stackLeft ? r.x + r.width + apart - x : r.x - apart - (x + p.alignedWidth);
@@ -538,13 +580,17 @@ DIdleSurface {
     }
 
     function _closeGapChromeAnchorEdge(anchorsTop, lowered, avoid) {
-        if (!closeGapNotifications || !manager.modelData)
+        if (!closeGapNotifications || !manager.modelData || dockDetachesBarSide)
             return null;
         if (anchorsTop) {
+            if (dockTopMargin > 0)
+                return null;
             if (lowered)
                 return avoid.seam ? avoid.edge : null;
             return _frameEdgeInset("top") + topMargin;
         }
+        if (dockBottomMargin > 0)
+            return null;
         return manager.modelData.height - _frameEdgeInset("bottom") - topMargin;
     }
 
@@ -656,15 +702,19 @@ DIdleSurface {
             bodyH: bodyRect.height,
             omitStartConnector: _notificationOmitStartConnector(lowered || shifted, avoid),
             omitEndConnector: _notificationOmitEndConnector(),
-            detached: (notifBarSide === "top" && lowered) || shifted
+            detached: dockDetachesBarSide || (notifBarSide === "top" && lowered) || shifted
         }, ownerId);
     }
 
     function _notificationOmitStartConnector(lowered, avoid) {
+        if (dockDetachesBarSide || dockTopMargin > 0)
+            return false;
         return closeGapNotifications && (SettingsData.notificationPopupPosition === SettingsData.Position.Top || SettingsData.notificationPopupPosition === SettingsData.Position.Left) && (!lowered || avoid.seam);
     }
 
     function _notificationOmitEndConnector() {
+        if (dockDetachesBarSide || dockBottomMargin > 0)
+            return false;
         return closeGapNotifications && (SettingsData.notificationPopupPosition === SettingsData.Position.Right || SettingsData.notificationPopupPosition === SettingsData.Position.Bottom);
     }
 
@@ -758,6 +808,10 @@ DIdleSurface {
     onNotificationConnectedModeChanged: _scheduleNotificationChromeSync()
     onCloseGapNotificationsChanged: _scheduleNotificationChromeSync()
     onNotifBarSideChanged: _scheduleNotificationChromeSync()
+    onDockTopMarginChanged: _scheduleNotificationChromeSync()
+    onDockBottomMarginChanged: _scheduleNotificationChromeSync()
+    onDockLeftMarginChanged: _scheduleNotificationChromeSync()
+    onDockRightMarginChanged: _scheduleNotificationChromeSync()
     onModelDataChanged: _scheduleNotificationChromeSync()
     onTopMarginChanged: _repositionAll()
     onPopoutAvoidOffsetChanged: _repositionAll()
