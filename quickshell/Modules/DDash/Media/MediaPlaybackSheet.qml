@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Layouts
 import Quickshell.Services.Mpris
 import qs.Common
 import qs.Services
@@ -368,6 +369,9 @@ FocusScope {
                         readonly property bool isPinned: !!playerObj?.identity && MprisController.pinnedIdentity === playerObj.identity
                         readonly property string dbusAppId: playerObj?.dbusName ? String(playerObj.dbusName).replace(/^org\.mpris\.MediaPlayer2\./, "").replace(/\.instance.*$/, "") : ""
                         readonly property string appId: entry?.appId || playerObj?.desktopEntry || dbusAppId || playerObj?.identity || ""
+                        readonly property bool hasStream: !!entry?.stream?.audio
+                        readonly property bool hasPlayerVolume: !hasStream && active && root.player.usePlayerVolume
+                        readonly property bool showsVolume: active && (hasStream || hasPlayerVolume)
 
                         title: entry?.chipLabel || playerObj?.identity || ""
                         subtitle: [playerObj?.trackTitle, playerObj?.trackArtist].filter(Boolean).join(" · ")
@@ -376,7 +380,7 @@ FocusScope {
                             if (!entry)
                                 return;
                             root.player.activateSource(entry);
-                            root.handoffRowFocus(playerRow, keyboard, [toggleButton, pinButton]);
+                            root.handoffRowFocus(playerRow, keyboard, () => [toggleButton, pinButton].concat(playerVolumeLoader.item?.focusTargets ?? []));
                         }
                         Keys.onTabPressed: root.cycleFocus(false)
                         Keys.onBacktabPressed: root.cycleFocus(true)
@@ -388,7 +392,83 @@ FocusScope {
                             fallbackIconColor: playerRow.iconColor
                         }
 
-                        focusTargets: (clickable ? [playerRow] : []).concat([toggleButton, pinButton])
+                        focusTargets: (clickable ? [playerRow] : []).concat([toggleButton, pinButton], playerVolumeLoader.item?.focusTargets ?? [])
+
+                        Component {
+                            id: playerSinkVolumeComponent
+
+                            MediaSinkVolume {
+                                node: playerRow.entry?.stream ?? null
+                                hostCyclesFocus: true
+                                onCycleFocusRequested: backwards => root.cycleFocus(backwards)
+                                label: playerRow.title
+                                contentColor: playerRow.titleColor
+                                rowColor: playerRow.rowColor
+                                insetColor: Theme.chipSurfaceNested
+                            }
+                        }
+
+                        Component {
+                            id: playerMprisVolumeComponent
+
+                            RowLayout {
+                                readonly property var focusTargets: [mprisMuteButton, mprisVolumeSlider]
+
+                                spacing: Theme.spacingS
+
+                                DActionButton {
+                                    id: mprisMuteButton
+                                    focusRingColor: root.player.focusRing
+                                    buttonSize: Theme.iconButtonSize
+                                    iconName: mprisVolumeSlider.volumeIcon
+                                    iconColor: playerRow.titleColor
+                                    Accessible.name: mprisVolumeSlider.muteLabel
+                                    onClicked: mprisVolumeSlider.muteRequested()
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = true;
+                                        root.cycleFocus(false);
+                                    }
+                                    Keys.onBacktabPressed: event => {
+                                        event.accepted = true;
+                                        root.cycleFocus(true);
+                                    }
+                                }
+
+                                MediaVolumeSlider {
+                                    id: mprisVolumeSlider
+                                    Layout.fillWidth: true
+                                    size: "xs"
+                                    insetIcon: ""
+                                    volume: root.player.currentVolume
+                                    muted: root.player.volumeMuted
+                                    maximumVolume: root.player.maxVolumePercent
+                                    fillColor: playerRow.titleColor
+                                    fillTextColor: playerRow.rowColor
+                                    trackColor: Theme.chipSurfaceNested
+                                    trackTextColor: playerRow.titleColor
+                                    focusRingColor: root.player.focusRing
+                                    Accessible.name: I18n.tr("Volume") + ": " + playerRow.title
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = true;
+                                        root.cycleFocus(false);
+                                    }
+                                    Keys.onBacktabPressed: event => {
+                                        event.accepted = true;
+                                        root.cycleFocus(true);
+                                    }
+                                    onVolumeChangedByUser: volume => root.player.setVolume(volume)
+                                    onMuteRequested: root.player.toggleMute()
+                                }
+                            }
+                        }
+
+                        body: Loader {
+                            id: playerVolumeLoader
+                            width: parent.width
+                            active: playerRow.showsVolume
+                            visible: active
+                            sourceComponent: playerRow.hasStream ? playerSinkVolumeComponent : playerMprisVolumeComponent
+                        }
 
                         DActionButton {
                             id: toggleButton
@@ -451,7 +531,7 @@ FocusScope {
                             if (!entry || !hasStream)
                                 return;
                             root.player.activateSource(entry);
-                            root.handoffRowFocus(streamRow, keyboard, [muteButton]);
+                            root.handoffRowFocus(streamRow, keyboard, () => streamVolumeLoader.item?.focusTargets ?? (muteButton.enabled ? [muteButton] : []));
                         }
                         Keys.onTabPressed: root.cycleFocus(false)
                         Keys.onBacktabPressed: root.cycleFocus(true)
@@ -463,11 +543,14 @@ FocusScope {
                             fallbackIconColor: streamRow.iconColor
                         }
 
-                        focusTargets: (clickable ? [streamRow] : []).concat(muteButton.enabled ? [muteButton] : [])
+                        focusTargets: streamVolumeLoader.active
+                            ? (streamVolumeLoader.item?.focusTargets ?? [])
+                            : (clickable ? [streamRow] : []).concat(muteButton.enabled ? [muteButton] : [])
 
                         DActionButton {
                             id: muteButton
 
+                            visible: !streamVolumeLoader.active
                             enabled: streamRow.hasStream
                             iconName: streamRow.isMuted ? "volume_off" : "volume_up"
                             iconColor: streamRow.active ? streamRow.iconColor : Theme.onSurfaceVariant
@@ -477,6 +560,28 @@ FocusScope {
                             Keys.onTabPressed: root.cycleFocus(false)
                             Keys.onBacktabPressed: root.cycleFocus(true)
                             onClicked: if (streamRow.entry) root.player.toggleSourcePlayback(streamRow.entry)
+                            onVisibleChanged: {
+                                if (visible || !root.opened || !FocusNavigation.containsFocus(muteButton))
+                                    return;
+                                root.handoffFocus(muteButton.visualFocus, () => streamVolumeLoader.item?.focusTargets ?? [backButton]);
+                            }
+                        }
+
+                        body: Loader {
+                            id: streamVolumeLoader
+                            width: parent.width
+                            active: streamRow.active && streamRow.hasStream
+                            visible: active
+
+                            sourceComponent: MediaSinkVolume {
+                                node: streamRow.entry?.stream ?? null
+                                hostCyclesFocus: true
+                                onCycleFocusRequested: backwards => root.cycleFocus(backwards)
+                                label: streamRow.title
+                                contentColor: streamRow.titleColor
+                                rowColor: streamRow.rowColor
+                                insetColor: Theme.chipSurfaceNested
+                            }
                         }
                     }
                 }

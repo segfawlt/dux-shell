@@ -536,7 +536,7 @@ Item {
                     readonly property string panelId: "players"
                     readonly property string sourceKey: "__overflow__"
                     readonly property bool isHidden: !root.stripLayout.showOverflow
-                    readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener !== overflowSeg && root.player.panelOpener === overflowSeg
+                    readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener === overflowSeg
                     readonly property string hoverTooltipText: root.stripLayout.hiddenCount > 0
                         ? [I18n.tr("Players", "Media player selection"), "+" + root.stripLayout.hiddenCount].join(" · ")
                         : I18n.tr("Players", "Media player selection")
@@ -671,7 +671,7 @@ Item {
         readonly property bool isPlaying: isMpris && sourceEntry.player.playbackState === MprisPlaybackState.Playing
         readonly property bool isMuted: !isMpris && (!sourceEntry?.stream || AudioService.isSilent(sourceEntry.stream))
         readonly property bool isLive: isMpris ? isPlaying : !isMuted
-        readonly property bool sheetOpen: root.player.panel === panelId
+        readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener !== overflowSeg
         readonly property string labelText: sourceEntry?.chipLabel ?? root.player.presentation?.identity ?? ""
         readonly property real activeWidthCap: slotInfo?.targetWidth ?? root.maxActiveSegmentWidth
         readonly property real padH: isSelected ? Theme.spacingM : Theme.spacingS
