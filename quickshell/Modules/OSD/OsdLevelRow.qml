@@ -24,6 +24,7 @@ Item {
     property int minimum: 0
     property int maximum: 100
     property string unit: "%"
+    property bool showStops: false
     property string displayText: ""
     property bool sliderEnabled: true
     property string sliderSize: "xs"
@@ -99,6 +100,7 @@ Item {
             enabled: root.sliderEnabled
             showValue: false
             unit: root.unit
+            showStops: root.showStops
             fillColor: root.fillColor
             valueOverride: root.value
             onSliderValueChanged: newValue => root.sliderValueChanged(newValue)

@@ -358,6 +358,7 @@ func (b *DDCBackend) GetDevices() ([]Device, error) {
 			ID:             id,
 			Name:           dev.name,
 			Current:        dev.lastBrightness,
+			Min:            1,
 			Max:            dev.max,
 			CurrentPercent: ddcPercentFromRaw(dev.lastBrightness, dev.max),
 			Backend:        "ddc",
@@ -380,33 +381,31 @@ func (b *DDCBackend) ControlledOutputs() []string {
 	return connectors
 }
 
-func (b *DDCBackend) SetBrightness(id string, value int, exponential bool, callback func()) error {
-	return b.SetBrightnessWithExponent(id, value, exponential, 1.2, callback)
-}
-
-func (b *DDCBackend) SetBrightnessWithExponent(id string, value int, exponential bool, exponent float64, callback func()) error {
-	_, ok := b.devices.Load(id)
-
+func (b *DDCBackend) ensureDevice(id string) (*ddcDevice, error) {
+	dev, ok := b.devices.Load(id)
 	if !ok {
 		if err := b.scanI2CDevicesInternal(true); err != nil {
 			log.Debugf("rescan failed for %s: %v", id, err)
 		}
-		_, ok = b.devices.Load(id)
+		dev, ok = b.devices.Load(id)
 	}
-
 	if !ok {
-		return fmt.Errorf("device not found: %s", id)
+		return nil, fmt.Errorf("device not found: %s", id)
 	}
+	return dev, nil
+}
 
-	if value < 0 {
-		return fmt.Errorf("value out of range: %d", value)
+func (b *DDCBackend) enqueueSet(id string, pending ddcPendingSet) error {
+	if _, err := b.ensureDevice(id); err != nil {
+		return err
 	}
 
 	b.debounceMutex.Lock()
-	b.debouncePending[id] = ddcPendingSet{
-		percent:  value,
-		callback: callback,
+	if b.debounceClosed {
+		b.debounceMutex.Unlock()
+		return fmt.Errorf("ddc backend closed")
 	}
+	b.debouncePending[id] = pending
 
 	if existing, exists := b.debounceTimers[id]; exists {
 		if existing.Stop() {
@@ -419,21 +418,27 @@ func (b *DDCBackend) SetBrightnessWithExponent(id string, value int, exponential
 		defer b.debounceWg.Done()
 
 		b.debounceMutex.Lock()
-		pending, hasPending := b.debouncePending[id]
+		closed := b.debounceClosed
+		next, hasPending := b.debouncePending[id]
 		delete(b.debouncePending, id)
 		delete(b.debounceTimers, id)
 		b.debounceMutex.Unlock()
 
-		if !hasPending {
+		if closed || !hasPending {
 			return
 		}
 
-		if err := b.setBrightnessImmediateWithExponent(id, pending.percent); err != nil {
+		if err := b.setBrightnessImmediate(id, next); err != nil {
 			log.Debugf("Failed to set brightness for %s: %v", id, err)
 		}
 
-		if pending.callback != nil {
-			pending.callback()
+		if next.callback != nil {
+			b.debounceMutex.Lock()
+			closed = b.debounceClosed
+			b.debounceMutex.Unlock()
+			if !closed {
+				next.callback()
+			}
 		}
 	})
 	b.debounceMutex.Unlock()
@@ -441,18 +446,38 @@ func (b *DDCBackend) SetBrightnessWithExponent(id string, value int, exponential
 	return nil
 }
 
-func (b *DDCBackend) setBrightnessImmediateWithExponent(id string, value int) error {
-	dev, ok := b.devices.Load(id)
-
-	if !ok {
-		if err := b.scanI2CDevicesInternal(true); err != nil {
-			log.Debugf("rescan failed for %s: %v", id, err)
-		}
-		dev, ok = b.devices.Load(id)
+func (b *DDCBackend) SetValue(id string, value int, callback func()) error {
+	if value < 0 {
+		return fmt.Errorf("value out of range: %d", value)
 	}
+	return b.enqueueSet(id, ddcPendingSet{
+		value:    value,
+		useRaw:   true,
+		callback: callback,
+	})
+}
 
-	if !ok {
-		return fmt.Errorf("device not found: %s", id)
+func (b *DDCBackend) SetBrightness(id string, value int, exponential bool, callback func()) error {
+	return b.SetBrightnessWithExponent(id, value, exponential, 1.2, callback)
+}
+
+func (b *DDCBackend) SetBrightnessWithExponent(id string, value int, exponential bool, exponent float64, callback func()) error {
+	if value < 0 {
+		return fmt.Errorf("value out of range: %d", value)
+	}
+	return b.enqueueSet(id, ddcPendingSet{
+		value:       value,
+		useRaw:      false,
+		exponential: exponential,
+		exponent:    exponent,
+		callback:    callback,
+	})
+}
+
+func (b *DDCBackend) setBrightnessImmediate(id string, pending ddcPendingSet) error {
+	dev, err := b.ensureDevice(id)
+	if err != nil {
+		return err
 	}
 
 	b.ioMutex.Lock()
@@ -502,7 +527,12 @@ func (b *DDCBackend) setBrightnessImmediateWithExponent(id string, value int) er
 		return fmt.Errorf("%s reported max brightness %d", id, maxValue)
 	}
 
-	raw := ddcRawFromPercent(value, maxValue)
+	var raw int
+	if pending.useRaw {
+		raw = min(max(pending.value, 1), maxValue)
+	} else {
+		raw = ddcRawFromPercentWithExponent(pending.value, maxValue, pending.exponential, pending.exponent)
+	}
 	if err := b.setVCPFeature(fd, VCP_BRIGHTNESS, raw); err != nil {
 		return fmt.Errorf("set vcp feature: %w", err)
 	}
@@ -531,16 +561,49 @@ func (b *DDCBackend) checkBusAlive(dev *ddcDevice) error {
 	return nil
 }
 
+func ddcRawFromPercentWithExponent(percent, maxValue int, exponential bool, exponent float64) int {
+	if maxValue <= 1 {
+		return 1
+	}
+	if percent <= 0 {
+		return 1
+	}
+	if percent > 100 {
+		percent = 100
+	}
+	if exponential {
+		exponent = normalizeExponent(exponent)
+		return min(max(1+int(math.Round(math.Pow(float64(percent-1)/99.0, exponent)*float64(maxValue-1))), 1), maxValue)
+	}
+	return min(max(int(math.Round(float64(percent*maxValue)/100.0)), 1), maxValue)
+}
+
 func ddcRawFromPercent(percent, maxValue int) int {
-	percent = min(max(percent, 0), 100)
-	return int(math.Round(float64(percent*maxValue) / 100))
+	return ddcRawFromPercentWithExponent(percent, maxValue, false, 1.2)
 }
 
 func ddcPercentFromRaw(raw, maxValue int) int {
-	if maxValue <= 0 {
+	if maxValue <= 0 || raw <= 0 {
 		return 0
 	}
-	return min(int(math.Round(float64(raw*100)/float64(maxValue))), 100)
+	return min(max(int(math.Round(float64(raw*100)/float64(maxValue))), 1), 100)
+}
+
+func ddcPercentFromRawWithExponent(raw, maxValue int, exponential bool, exponent float64) int {
+	if raw <= 0 {
+		return 0
+	}
+	if maxValue <= 1 || raw <= 1 {
+		return 1
+	}
+	if raw > maxValue {
+		raw = maxValue
+	}
+	if !exponential {
+		return ddcPercentFromRaw(raw, maxValue)
+	}
+	exponent = normalizeExponent(exponent)
+	return min(max(1+int(math.Round(math.Pow(float64(raw-1)/float64(maxValue-1), 1.0/exponent)*99.0)), 1), 100)
 }
 
 func (b *DDCBackend) getVCPFeature(fd int, vcp byte) (*ddcCapability, error) {
@@ -635,73 +698,6 @@ func (b *DDCBackend) setVCPFeature(fd int, vcp byte, value int) error {
 	return nil
 }
 
-func (b *DDCBackend) percentToValue(percent int, max int, exponential bool) int {
-	const minValue = 1
-
-	if percent == 0 {
-		return minValue
-	}
-
-	usableRange := max - minValue
-	var value int
-
-	if exponential {
-		const exponent = 2.0
-		normalizedPercent := float64(percent) / 100.0
-		hardwarePercent := math.Pow(normalizedPercent, 1.0/exponent)
-		value = minValue + int(math.Round(hardwarePercent*float64(usableRange)))
-	} else {
-		value = minValue + ((percent - 1) * usableRange / 99)
-	}
-
-	if value < minValue {
-		value = minValue
-	}
-	if value > max {
-		value = max
-	}
-
-	return value
-}
-
-func (b *DDCBackend) valueToPercent(value int, max int, exponential bool) int {
-	const minValue = 1
-
-	if max == 0 {
-		return 0
-	}
-
-	if value <= minValue {
-		return 1
-	}
-
-	usableRange := max - minValue
-	if usableRange == 0 {
-		return 100
-	}
-
-	var percent int
-
-	if exponential {
-		const exponent = 2.0
-		linearPercent := 1 + ((value - minValue) * 99 / usableRange)
-		normalizedLinear := float64(linearPercent) / 100.0
-		expPercent := math.Pow(normalizedLinear, exponent)
-		percent = int(math.Round(expPercent * 100.0))
-	} else {
-		percent = 1 + ((value - minValue) * 99 / usableRange)
-	}
-
-	if percent > 100 {
-		percent = 100
-	}
-	if percent < 1 {
-		percent = 1
-	}
-
-	return percent
-}
-
 func (b *DDCBackend) WaitPending() {
 	done := make(chan struct{})
 	go func() {
@@ -717,8 +713,25 @@ func (b *DDCBackend) WaitPending() {
 }
 
 func (b *DDCBackend) Close() {
-	if b.stop == nil {
+	if b == nil {
 		return
 	}
-	b.closeOnce.Do(func() { close(b.stop) })
+	b.closeOnce.Do(func() {
+		if b.stop != nil {
+			close(b.stop)
+		}
+
+		b.debounceMutex.Lock()
+		b.debounceClosed = true
+		for id, t := range b.debounceTimers {
+			if t.Stop() {
+				b.debounceWg.Done()
+			}
+			delete(b.debounceTimers, id)
+		}
+		clear(b.debouncePending)
+		b.debounceMutex.Unlock()
+
+		b.WaitPending()
+	})
 }

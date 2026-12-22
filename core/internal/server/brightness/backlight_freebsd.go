@@ -123,6 +123,7 @@ func (b *BacklightBackend) GetDevices() ([]Device, error) {
 			ID:             id,
 			Name:           strings.TrimPrefix(id, "backlight:"),
 			Current:        brightness,
+			Min:            1,
 			Max:            100,
 			CurrentPercent: brightness,
 			Backend:        "backlight",
@@ -133,9 +134,42 @@ func (b *BacklightBackend) GetDevices() ([]Device, error) {
 	return devices, nil
 }
 
+func (b *BacklightBackend) writeBacklightValue(id, path string, value int) error {
+	clamped := min(max(value, 1), 100)
+	fd, err := unix.Open(path, unix.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", path, err)
+	}
+	defer unix.Close(fd)
+
+	props := backlightProps{brightness: uint32(clamped)}
+	if err := backlightIoctl(fd, backlightUpdateStatus, &props); err != nil {
+		return fmt.Errorf("set brightness: %w", err)
+	}
+
+	log.Debugf("set %s to hw %d via backlight(4)", id, clamped)
+	return nil
+}
+
+func (b *BacklightBackend) SetValue(id string, value int) error {
+	if value < 0 {
+		return fmt.Errorf("value out of range: %d", value)
+	}
+
+	path, ok := b.devices.Load(id)
+	if !ok {
+		return fmt.Errorf("device not found: %s", id)
+	}
+
+	return b.writeBacklightValue(id, path, value)
+}
+
 func (b *BacklightBackend) SetBrightnessWithExponent(id string, percent int, exponential bool, exponent float64) error {
-	if percent < 0 || percent > 100 {
+	if percent < 0 {
 		return fmt.Errorf("percent out of range: %d", percent)
+	}
+	if percent > 100 {
+		percent = 100
 	}
 
 	path, ok := b.devices.Load(id)
@@ -148,20 +182,9 @@ func (b *BacklightBackend) SetBrightnessWithExponent(id string, percent int, exp
 	case percent == 0:
 		value = 1
 	case exponential:
+		exponent = normalizeExponent(exponent)
 		value = 1 + int(math.Round(math.Pow(float64(percent-1)/99.0, exponent)*99.0))
 	}
 
-	fd, err := unix.Open(path, unix.O_RDWR, 0)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", path, err)
-	}
-	defer unix.Close(fd)
-
-	props := backlightProps{brightness: uint32(value)}
-	if err := backlightIoctl(fd, backlightUpdateStatus, &props); err != nil {
-		return fmt.Errorf("set brightness: %w", err)
-	}
-
-	log.Debugf("set %s to %d%% (hw %d) via backlight(4)", id, percent, value)
-	return nil
+	return b.writeBacklightValue(id, path, value)
 }

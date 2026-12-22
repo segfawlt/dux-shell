@@ -11,6 +11,13 @@ import (
 	"github.com/duxlabs-dev/dux-shell/core/internal/log"
 )
 
+func normalizeExponent(exponent float64) float64 {
+	if exponent <= 0 || math.IsNaN(exponent) || math.IsInf(exponent, 0) {
+		return 1.2
+	}
+	return exponent
+}
+
 func NewSysfsBackend() (*SysfsBackend, error) {
 	b := &SysfsBackend{
 		basePath: "/sys/class",
@@ -162,6 +169,7 @@ func (b *SysfsBackend) GetDevices() ([]Device, error) {
 			ID:             dev.id,
 			Name:           dev.name,
 			Current:        current,
+			Min:            dev.minValue,
 			Max:            dev.maxBrightness,
 			CurrentPercent: percent,
 			Backend:        "sysfs",
@@ -181,6 +189,39 @@ func (b *SysfsBackend) GetDevice(id string) (*sysfsDevice, error) {
 	return dev, nil
 }
 
+func (b *SysfsBackend) writeDeviceValue(id string, dev *sysfsDevice, value int) error {
+	parts := strings.SplitN(id, ":", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid device id: %s", id)
+	}
+
+	brightnessPath := filepath.Join(b.basePath, parts[0], parts[1], "brightness")
+	if err := os.WriteFile(brightnessPath, fmt.Appendf(nil, "%d", value), 0o644); err != nil {
+		return fmt.Errorf("write brightness: %w", err)
+	}
+
+	return nil
+}
+
+func (b *SysfsBackend) SetValue(id string, value int) error {
+	if value < 0 {
+		return fmt.Errorf("value out of range: %d", value)
+	}
+
+	dev, err := b.GetDevice(id)
+	if err != nil {
+		return err
+	}
+
+	clamped := min(max(value, dev.minValue), dev.maxBrightness)
+	if err := b.writeDeviceValue(id, dev, clamped); err != nil {
+		return err
+	}
+
+	log.Debugf("set %s to %d/%d via direct sysfs", id, clamped, dev.maxBrightness)
+	return nil
+}
+
 func (b *SysfsBackend) SetBrightness(id string, percent int, exponential bool) error {
 	return b.SetBrightnessWithExponent(id, percent, exponential, 1.2)
 }
@@ -196,25 +237,11 @@ func (b *SysfsBackend) SetBrightnessWithExponent(id string, percent int, exponen
 	}
 
 	value := b.PercentToValueWithExponent(percent, dev, exponential, exponent)
-
-	parts := strings.SplitN(id, ":", 2)
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid device id: %s", id)
-	}
-
-	class := parts[0]
-	name := parts[1]
-
-	devicePath := filepath.Join(b.basePath, class, name)
-	brightnessPath := filepath.Join(devicePath, "brightness")
-
-	data := fmt.Appendf(nil, "%d", value)
-	if err := os.WriteFile(brightnessPath, data, 0o644); err != nil {
-		return fmt.Errorf("write brightness: %w", err)
+	if err := b.writeDeviceValue(id, dev, value); err != nil {
+		return err
 	}
 
 	log.Debugf("set %s to %d%% (%d/%d) via direct sysfs", id, percent, value, dev.maxBrightness)
-
 	return nil
 }
 
@@ -223,29 +250,31 @@ func (b *SysfsBackend) PercentToValue(percent int, dev *sysfsDevice, exponential
 }
 
 func (b *SysfsBackend) PercentToValueWithExponent(percent int, dev *sysfsDevice, exponential bool, exponent float64) int {
-	if percent == 0 {
+	if percent <= 0 {
 		return dev.minValue
 	}
+	if percent > 100 {
+		percent = 100
+	}
 
-	usableRange := dev.maxBrightness - dev.minValue
+	onMin := max(1, dev.minValue)
+	if dev.maxBrightness <= onMin {
+		return dev.maxBrightness
+	}
+
+	usableRange := dev.maxBrightness - onMin
 	var value int
 
 	if exponential {
+		exponent = normalizeExponent(exponent)
 		normalizedPercent := float64(percent-1) / 99.0
 		hardwarePercent := math.Pow(normalizedPercent, exponent)
-		value = dev.minValue + int(math.Round(hardwarePercent*float64(usableRange)))
+		value = onMin + int(math.Round(hardwarePercent*float64(usableRange)))
 	} else {
-		value = dev.minValue + ((percent - 1) * usableRange / 99)
+		value = onMin + int(math.Round(float64((percent-1)*usableRange)/99.0))
 	}
 
-	if value < dev.minValue {
-		value = dev.minValue
-	}
-	if value > dev.maxBrightness {
-		value = dev.maxBrightness
-	}
-
-	return value
+	return min(max(value, onMin), dev.maxBrightness)
 }
 
 func (b *SysfsBackend) ValueToPercent(value int, dev *sysfsDevice, exponential bool) int {
@@ -253,34 +282,29 @@ func (b *SysfsBackend) ValueToPercent(value int, dev *sysfsDevice, exponential b
 }
 
 func (b *SysfsBackend) ValueToPercentWithExponent(value int, dev *sysfsDevice, exponential bool, exponent float64) int {
-	if value <= dev.minValue {
-		if dev.minValue == 0 && value == 0 {
-			return 0
-		}
+	if dev.minValue == 0 && value <= 0 {
+		return 0
+	}
+
+	onMin := max(1, dev.minValue)
+	if dev.maxBrightness <= onMin {
+		return 100
+	}
+	if value <= onMin {
 		return 1
 	}
 
-	usableRange := dev.maxBrightness - dev.minValue
-	if usableRange == 0 {
-		return 100
-	}
-
+	usableRange := dev.maxBrightness - onMin
 	var percent int
 
 	if exponential {
-		hardwarePercent := float64(value-dev.minValue) / float64(usableRange)
+		exponent = normalizeExponent(exponent)
+		hardwarePercent := float64(value-onMin) / float64(usableRange)
 		normalizedPercent := math.Pow(hardwarePercent, 1.0/exponent)
 		percent = 1 + int(math.Round(normalizedPercent*99.0))
 	} else {
-		percent = 1 + int(math.Round(float64(value-dev.minValue)*99.0/float64(usableRange)))
+		percent = 1 + int(math.Round(float64(value-onMin)*99.0/float64(usableRange)))
 	}
 
-	if percent > 100 {
-		percent = 100
-	}
-	if percent < 1 {
-		percent = 1
-	}
-
-	return percent
+	return min(max(percent, 1), 100)
 }

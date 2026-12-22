@@ -20,6 +20,7 @@ DOSD {
     property int minimum: 0
     property int maximum: 100
     property string unit: "%"
+    property bool showStops: false
     property string displayText: ""
     property bool available: true
 
@@ -99,6 +100,7 @@ DOSD {
         minimum: root.minimum
         maximum: root.maximum
         unit: root.unit
+        showStops: root.showStops
         displayText: root.displayText
         sliderEnabled: root.available
         onIconClicked: root.iconClicked()

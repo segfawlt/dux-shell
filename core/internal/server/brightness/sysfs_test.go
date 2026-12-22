@@ -197,3 +197,120 @@ func TestSysfsBackend_GetDevicesHidesIndicatorLEDs(t *testing.T) {
 		t.Error("user-controlled LED missing from brightness devices")
 	}
 }
+
+func TestSysfsBackend_DiscreteAndLowPercentBounds(t *testing.T) {
+	b := &SysfsBackend{}
+
+	pwmLED := &sysfsDevice{maxBrightness: 255, minValue: 0, class: ClassLED}
+	if got := b.PercentToValue(0, pwmLED, false); got != 0 {
+		t.Errorf("pwm LED 0%% = %d, want 0", got)
+	}
+	if got := b.PercentToValue(1, pwmLED, false); got != 1 {
+		t.Errorf("pwm LED 1%% = %d, want 1", got)
+	}
+	if got := b.ValueToPercent(1, pwmLED, false); got != 1 {
+		t.Errorf("pwm LED raw 1 = %d%%, want 1%%", got)
+	}
+
+	binaryLED := &sysfsDevice{maxBrightness: 1, minValue: 0, class: ClassLED}
+	if got := b.PercentToValue(0, binaryLED, false); got != 0 {
+		t.Errorf("binary LED 0%% = %d, want 0", got)
+	}
+	if got := b.PercentToValue(1, binaryLED, false); got != 1 {
+		t.Errorf("binary LED 1%% = %d, want 1", got)
+	}
+	if got := b.ValueToPercent(0, binaryLED, false); got != 0 {
+		t.Errorf("binary LED raw 0 = %d%%, want 0%%", got)
+	}
+	if got := b.ValueToPercent(1, binaryLED, false); got != 100 {
+		t.Errorf("binary LED raw 1 = %d%%, want 100%%", got)
+	}
+
+	dellLED := &sysfsDevice{maxBrightness: 2, minValue: 0, class: ClassLED}
+	if got := b.ValueToPercent(0, dellLED, false); got != 0 {
+		t.Errorf("dell LED raw 0 = %d%%, want 0%%", got)
+	}
+	if got := b.ValueToPercent(1, dellLED, false); got != 1 {
+		t.Errorf("dell LED raw 1 = %d%%, want 1%%", got)
+	}
+	if got := b.ValueToPercent(2, dellLED, false); got != 100 {
+		t.Errorf("dell LED raw 2 = %d%%, want 100%%", got)
+	}
+
+	fixedBacklight := &sysfsDevice{maxBrightness: 1, minValue: 1, class: ClassBacklight}
+	if got := b.PercentToValue(50, fixedBacklight, false); got != 1 {
+		t.Errorf("fixed backlight 50%% = %d, want 1", got)
+	}
+	if got := b.ValueToPercent(1, fixedBacklight, false); got != 100 {
+		t.Errorf("fixed backlight raw 1 = %d%%, want 100%%", got)
+	}
+
+	if got := b.PercentToValueWithExponent(50, pwmLED, true, 0); got != b.PercentToValueWithExponent(50, pwmLED, true, 1.2) {
+		t.Errorf("zero exponent did not normalize to 1.2")
+	}
+}
+
+func TestSysfsBackend_SetValueAndMin(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	backlightDir := filepath.Join(tmpDir, "backlight", "acpi_video0")
+	if err := os.MkdirAll(backlightDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backlightDir, "max_brightness"), []byte("5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backlightDir, "brightness"), []byte("3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ledsDir := filepath.Join(tmpDir, "leds", "dell::kbd_backlight")
+	if err := os.MkdirAll(ledsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ledsDir, "max_brightness"), []byte("2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ledsDir, "brightness"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &SysfsBackend{
+		basePath: tmpDir,
+		classes:  []string{"backlight", "leds"},
+	}
+	if err := b.scanDevices(); err != nil {
+		t.Fatalf("scanDevices() error = %v", err)
+	}
+
+	devices, err := b.GetDevices()
+	if err != nil {
+		t.Fatalf("GetDevices() error = %v", err)
+	}
+	mins := make(map[string]int, len(devices))
+	for _, dev := range devices {
+		mins[dev.ID] = dev.Min
+	}
+	if mins["backlight:acpi_video0"] != 1 {
+		t.Errorf("backlight Min = %d, want 1", mins["backlight:acpi_video0"])
+	}
+	if mins["leds:dell::kbd_backlight"] != 0 {
+		t.Errorf("leds Min = %d, want 0", mins["leds:dell::kbd_backlight"])
+	}
+
+	if err := b.SetValue("leds:dell::kbd_backlight", -1); err == nil {
+		t.Error("expected error for negative SetValue")
+	}
+	if err := b.SetValue("leds:dell::kbd_backlight", 2); err != nil {
+		t.Fatalf("SetValue(2) error = %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(ledsDir, "brightness")); string(data) != "2" {
+		t.Errorf("leds brightness = %q, want %q", string(data), "2")
+	}
+	if err := b.SetValue("backlight:acpi_video0", 0); err != nil {
+		t.Fatalf("SetValue(0) on backlight error = %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(backlightDir, "brightness")); string(data) != "1" {
+		t.Errorf("backlight clamped brightness = %q, want %q", string(data), "1")
+	}
+}

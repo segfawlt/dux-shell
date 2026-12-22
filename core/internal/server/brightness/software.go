@@ -83,6 +83,7 @@ func (m *Manager) softwareDevices(hardware []Device) []Device {
 			ID:             softwareIDPrefix + name,
 			Name:           name,
 			Current:        percent,
+			Min:            0,
 			Max:            100,
 			CurrentPercent: percent,
 			Backend:        "gamma",

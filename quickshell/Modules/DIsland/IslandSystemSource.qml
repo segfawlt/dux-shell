@@ -69,7 +69,7 @@ QtObject {
         return 100;
     }
     readonly property int minimum: brightnessActivity ? BrightnessService.brightnessMinimum(brightnessDevice) : 0
-    readonly property real ratio: maximum > 0 ? Math.max(0, Math.min(1, value / maximum)) : 0
+    readonly property real ratio: maximum > minimum ? Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum))) : (maximum > 0 && value >= maximum ? 1 : 0)
     readonly property string title: {
         switch (kind) {
         case "volume":
@@ -108,6 +108,7 @@ QtObject {
         return "";
     }
     readonly property string unit: brightnessActivity ? BrightnessService.brightnessUnit(brightnessDevice) : "%"
+    readonly property bool showStops: brightnessActivity && BrightnessService.isDiscreteDevice(brightnessDevice)
     readonly property string displayValue: {
         switch (kind) {
         case "capslock":
@@ -299,7 +300,7 @@ QtObject {
                 mediaPlayer.volume = clampedRatio;
             return;
         case "brightness":
-            BrightnessService.setGroupBrightness(Math.round(clampedRatio * maximum), BrightnessService.screenTargets(controller.screen), true);
+            BrightnessService.setGroupBrightness(Math.round(minimum + clampedRatio * Math.max(0, maximum - minimum)), BrightnessService.screenTargets(controller.screen), true);
             return;
         }
     }

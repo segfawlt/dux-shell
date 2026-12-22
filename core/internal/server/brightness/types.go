@@ -24,6 +24,7 @@ type Device struct {
 	ID             string      `json:"id"`
 	Name           string      `json:"name"`
 	Current        int         `json:"current"`
+	Min            int         `json:"min"`
 	Max            int         `json:"max"`
 	CurrentPercent int         `json:"currentPercent"`
 	Backend        string      `json:"backend"`
@@ -40,6 +41,7 @@ type DeviceUpdate struct {
 type Backend interface {
 	Rescan() error
 	GetDevices() ([]Device, error)
+	SetValue(id string, value int) error
 	SetBrightnessWithExponent(id string, percent int, exponential bool, exponent float64) error
 }
 
@@ -63,6 +65,7 @@ type Manager struct {
 
 	exponential bool
 
+	opMutex    sync.Mutex
 	stateMutex sync.RWMutex
 	state      State
 
@@ -71,8 +74,8 @@ type Manager struct {
 
 	broadcastMutex   sync.Mutex
 	broadcastTimer   *time.Timer
-	broadcastPending bool
-	pendingDeviceID  string
+	pendingDeviceIDs map[string]struct{}
+	broadcastClosed  bool
 
 	stopChan chan struct{}
 }
@@ -103,6 +106,7 @@ type DDCBackend struct {
 	debounceTimers  map[string]*time.Timer
 	debouncePending map[string]ddcPendingSet
 	debounceWg      sync.WaitGroup
+	debounceClosed  bool
 
 	ioMutex   sync.Mutex
 	onReread  func()
@@ -111,8 +115,11 @@ type DDCBackend struct {
 }
 
 type ddcPendingSet struct {
-	percent  int
-	callback func()
+	value       int
+	useRaw      bool
+	exponential bool
+	exponent    float64
+	callback    func()
 }
 
 type ddcDevice struct {
@@ -163,7 +170,19 @@ func (m *Manager) GetState() State {
 }
 
 func (m *Manager) Close() {
+	m.broadcastMutex.Lock()
+	m.broadcastClosed = true
+	if m.broadcastTimer != nil {
+		m.broadcastTimer.Stop()
+	}
+	m.pendingDeviceIDs = nil
+	m.broadcastMutex.Unlock()
+
 	close(m.stopChan)
+
+	if m.ddcBackend != nil {
+		m.ddcBackend.Close()
+	}
 
 	m.subscribers.Close()
 	m.updateSubscribers.Close()
@@ -174,9 +193,5 @@ func (m *Manager) Close() {
 
 	if m.logindBackend != nil {
 		m.logindBackend.Close()
-	}
-
-	if m.ddcBackend != nil {
-		m.ddcBackend.Close()
 	}
 }

@@ -28,6 +28,8 @@ Item {
     property alias maximum: slider.maximum
     property alias valueOverride: slider.valueOverride
     property alias wheelStep: slider.wheelStep
+    property alias unit: slider.unit
+    property alias showStops: slider.showStops
     property bool sliderEnabled: true
     property alias isDragging: slider.isDragging
     readonly property bool tall: height >= CcMetrics.gridRowUnit * 2

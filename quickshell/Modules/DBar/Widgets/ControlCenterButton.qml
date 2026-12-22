@@ -283,7 +283,7 @@ BasePill {
         if (!deviceName) {
             return;
         }
-        return BrightnessService.getDeviceBrightness(deviceName) / 100;
+        return BrightnessService.getDevicePercent(deviceName) / 100;
     }
 
     function getBatteryIconColor() {

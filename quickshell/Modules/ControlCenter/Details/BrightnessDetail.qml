@@ -131,7 +131,8 @@ Item {
                             CacheData.brightnessDevicePins;
                             return root.isDevicePinnedToScreen(deviceName);
                         }
-                        readonly property bool exponential: SessionData.getBrightnessExponential(deviceName)
+                        readonly property bool discrete: BrightnessService.isDiscreteDevice(modelData)
+                        readonly property bool exponential: BrightnessService.isExponentialForDevice(modelData)
                         readonly property real exponent: SessionData.getBrightnessExponent(deviceName)
                         readonly property string brightnessUnit: {
                             exponential;
@@ -222,7 +223,7 @@ Item {
                                     }
 
                                     DActionButton {
-                                        visible: deviceItem.modelData.class !== "software"
+                                        visible: deviceItem.modelData.class !== "software" && !deviceItem.discrete
                                         buttonSize: Theme.buttonHeightXS
                                         iconSize: Theme.iconSizeMedium
                                         iconName: "tune"
@@ -265,6 +266,7 @@ Item {
                                         return BrightnessService.brightnessMaximum(deviceItem.modelData);
                                     }
                                     unit: deviceItem.brightnessUnit
+                                    showStops: deviceItem.discrete
                                     showValue: true
                                     enabled: BrightnessService.brightnessAvailable
                                     Accessible.name: deviceItem.deviceTitle
@@ -283,14 +285,14 @@ Item {
                         }
 
                         CcToggleRow {
-                            visible: deviceItem.curveExpanded && deviceItem.modelData.class !== "software"
+                            visible: deviceItem.curveExpanded && deviceItem.modelData.class !== "software" && !deviceItem.discrete
                             text: I18n.tr("Exponential", "adjective, toggle for an exponential brightness curve per device")
                             checked: deviceItem.exponential
                             onToggled: checked => SessionData.setBrightnessExponential(deviceItem.deviceName, checked)
                         }
 
                         CcListRow {
-                            visible: deviceItem.curveExpanded && deviceItem.exponential && deviceItem.modelData.class !== "software"
+                            visible: deviceItem.curveExpanded && deviceItem.exponential && deviceItem.modelData.class !== "software" && !deviceItem.discrete
                             title: I18n.tr("Curve", "noun, brightness response curve", true)
 
                             DNumberStepper {

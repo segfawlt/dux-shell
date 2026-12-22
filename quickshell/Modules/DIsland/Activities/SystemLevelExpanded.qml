@@ -66,8 +66,9 @@ Item {
             enabled: root.systemModel.available
             showValue: false
             unit: root.systemModel.unit
+            showStops: root.systemModel.showStops
             valueOverride: Math.round(root.systemModel.value)
-            onSliderValueChanged: newValue => root.systemModel.setRatio(newValue / maximum)
+            onSliderValueChanged: newValue => root.systemModel.setRatio((newValue - levelSlider.minimum) / Math.max(1, levelSlider.maximum - levelSlider.minimum))
 
             Binding on value {
                 value: Math.round(root.systemModel.value)

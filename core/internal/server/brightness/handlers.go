@@ -38,6 +38,27 @@ func handleSetBrightness(conn *ipc.ConnWriter, req ipc.Request, m *Manager) {
 		return
 	}
 
+	_, hasValue := params.Any(req.Params, "value")
+	_, hasPercent := params.Any(req.Params, "percent")
+	if hasValue && hasPercent {
+		conn.RespondError(req.ID, "cannot specify both value and percent")
+		return
+	}
+
+	if hasValue {
+		val, err := params.Int(req.Params, "value")
+		if err != nil {
+			conn.RespondError(req.ID, err.Error())
+			return
+		}
+		if err := m.SetValue(device, val); err != nil {
+			conn.RespondError(req.ID, err.Error())
+			return
+		}
+		conn.Respond(req.ID, m.GetState())
+		return
+	}
+
 	percent, err := params.Int(req.Params, "percent")
 	if err != nil {
 		conn.RespondError(req.ID, err.Error())

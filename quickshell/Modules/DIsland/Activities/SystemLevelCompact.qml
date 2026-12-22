@@ -45,9 +45,7 @@ Item {
     }
 
     function applyFraction(fraction) {
-        const clamped = Math.max(0, Math.min(1, fraction));
-        const level = root.systemModel.minimum + clamped * (root.maximum - root.systemModel.minimum);
-        root.systemModel.setRatio(level / Math.max(1, root.maximum));
+        root.systemModel.setRatio(Math.max(0, Math.min(1, fraction)));
     }
 
     OsdIcon {
@@ -84,10 +82,11 @@ Item {
         minimum: root.systemModel.minimum
         maximum: root.maximum
         unit: root.systemModel.unit
+        showStops: root.systemModel.showStops
         displayText: root.systemModel.displayValue
         sliderEnabled: root.systemModel.available
         onIconClicked: root.systemModel.toggleMute()
-        onSliderValueChanged: newValue => root.systemModel.setRatio(newValue / Math.max(1, root.maximum))
+        onSliderValueChanged: newValue => root.systemModel.setRatio((newValue - root.systemModel.minimum) / Math.max(1, root.maximum - root.systemModel.minimum))
     }
 
     // DSlider is horizontal only, so a side strip gets its own stacked track.

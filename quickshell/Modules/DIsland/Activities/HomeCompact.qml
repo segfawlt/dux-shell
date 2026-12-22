@@ -45,8 +45,10 @@ Item {
         BrightnessService.brightnessVersion;
         return BrightnessService.getDeviceBrightness(root.brightnessDeviceId);
     }
-    readonly property real brightnessMaximum: BrightnessService.brightnessMaximum(root.brightnessDevice)
-    readonly property int brightnessPercent: root.brightnessMaximum > 0 ? Math.round(root.brightnessLevel / root.brightnessMaximum * 100) : 0
+    readonly property int brightnessPercent: {
+        BrightnessService.brightnessVersion;
+        return BrightnessService.getDevicePercent(root.brightnessDeviceId);
+    }
     readonly property int volumePercent: AudioService.sinkVolumePercent
     readonly property var slots: root.controller.homeEntries.filter(entry => !SettingsData.isIslandHomeGroup(entry.id) || root.groupShown(entry.id))
     readonly property bool hasBarWidgets: root.slots.some(entry => !SettingsData.isIslandHomeGroup(entry.id))
@@ -303,8 +305,7 @@ Item {
         if (!root.brightnessDevice)
             return;
         SessionData.suppressOSDTemporarily();
-        const next = Math.max(BrightnessService.brightnessMinimum(root.brightnessDevice), Math.min(root.brightnessMaximum, root.brightnessLevel + direction * 5));
-        BrightnessService.setGroupBrightness(next, BrightnessService.screenTargets(root.controller.screen), true);
+        BrightnessService.adjustScreenBrightness(root.controller.screen, 5, direction, true);
     }
 
     function connectivityIconName(type) {

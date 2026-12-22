@@ -28,6 +28,7 @@ LevelOSD {
     minimum: BrightnessService.brightnessMinimum(device)
     maximum: BrightnessService.brightnessMaximum(device)
     unit: BrightnessService.brightnessUnit(device)
+    showStops: BrightnessService.isDiscreteDevice(device)
     available: BrightnessService.brightnessAvailable
 
     sheetSource: Qt.resolvedUrl("BrightnessOsdSheet.qml")
