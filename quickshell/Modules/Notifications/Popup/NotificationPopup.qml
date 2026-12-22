@@ -441,7 +441,7 @@ Item {
     }
 
     function _connectedCornerClear() {
-        if (isCenterPosition || SettingsData.frameCloseGaps)
+        if (isCenterPosition || (SettingsData.frameCloseGaps && !(surface?.dockDetachesBarSide ?? false)))
             return 0;
         return Theme.px(Theme.frameRadius, dpr) + Theme.px(Theme.connectedCornerRadius, dpr);
     }
@@ -456,12 +456,23 @@ Item {
     }
 
     function _topEdgeBase() {
+        const dock = surface?.dockTopMargin ?? 0;
         if (connectedFrameMode)
-            return _frameEdgeInset("top") + _connectedCornerClear();
+            return Math.max(_frameEdgeInset("top") + _connectedCornerClear(), dock);
         if (frameVisibleWithoutConnectedChrome)
-            return _frameGapMargin("top");
+            return Math.max(_frameGapMargin("top"), dock);
         const barInfo = getBarInfo();
-        return barInfo.topBar > 0 ? barInfo.topBar : Theme.popupDistance;
+        return Math.max(barInfo.topBar > 0 ? barInfo.topBar : Theme.popupDistance, dock);
+    }
+
+    function _bottomEdgeBase() {
+        const dock = surface?.dockBottomMargin ?? 0;
+        if (connectedFrameMode)
+            return Math.max(_frameEdgeInset("bottom") + _connectedCornerClear(), dock);
+        if (frameVisibleWithoutConnectedChrome)
+            return Math.max(_frameGapMargin("bottom"), dock);
+        const barInfo = getBarInfo();
+        return Math.max(barInfo.bottomBar > 0 ? barInfo.bottomBar : Theme.popupDistance, dock);
     }
 
     function getBottomMargin() {
@@ -469,23 +480,17 @@ Item {
         const isBottom = isBottomCenter || popupPos === SettingsData.Position.Bottom || popupPos === SettingsData.Position.Right;
         if (!isBottom)
             return 0;
-
-        if (connectedFrameMode)
-            return _frameEdgeInset("bottom") + _connectedCornerClear() + screenY;
-        if (frameVisibleWithoutConnectedChrome)
-            return _frameGapMargin("bottom") + screenY;
-        const barInfo = getBarInfo();
-        const base = barInfo.bottomBar > 0 ? barInfo.bottomBar : Theme.popupDistance;
-        return base + screenY;
+        return _bottomEdgeBase() + screenY;
     }
 
     function edgeMargin(side) {
+        const dock = (side === "left" ? surface?.dockLeftMargin : surface?.dockRightMargin) ?? 0;
         if (connectedFrameMode)
-            return _frameEdgeInset(side);
+            return Math.max(_frameEdgeInset(side), dock);
         if (frameVisibleWithoutConnectedChrome)
-            return _frameGapMargin(side);
+            return Math.max(_frameGapMargin(side), dock);
         const bar = getBarInfo()[side + "Bar"];
-        return bar > 0 ? bar : Theme.popupDistance;
+        return Math.max(bar > 0 ? bar : Theme.popupDistance, dock);
     }
 
     function getLeftMargin() {

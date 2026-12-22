@@ -2849,20 +2849,15 @@ Singleton {
         const config = dockConfigForScreenEdge(screen, side);
         if (!config?.enabled || config.autoHide || (config.smartAutoHide && CompositorService.supportsSmartDock))
             return 0;
-        return _dockConfiguredReservation(screen, side, config);
+        return _dockConfiguredReservation(screen, side, config, false);
     }
 
     function dockConfiguredReservationForEdge(screen, side) {
-        return _dockConfiguredReservation(screen, side, dockConfigForScreenEdge(screen, side));
+        return _dockConfiguredReservation(screen, side, dockConfigForScreenEdge(screen, side), true);
     }
 
-    function _dockConfiguredReservation(screen, side, config) {
-        if (!config?.enabled)
-            return 0;
-        const thickness = DockConfig.effectiveThickness(config);
-        if (config.mode === "taskbar" || (!config.useOverlayLayer && CompositorService.usesConnectedFrameChromeForScreen(screen)))
-            return thickness;
-        return Math.max(0, thickness + (dockUsesNotch(screen, config) ? 0 : config.margin) + config.bottomGap);
+    function _dockConfiguredReservation(screen, side, config, includeBorder) {
+        return DockConfig.configuredReservation(config, dockUsesNotch(screen, config), !config?.useOverlayLayer && CompositorService.usesConnectedFrameChromeForScreen(screen), includeBorder === true);
     }
 
     function _screensCoveredBy(preferences) {

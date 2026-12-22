@@ -6,6 +6,7 @@ import qs.Services
 import qs.DCommon.Widgets
 import qs.Widgets
 import "../Common/Format.js" as Format
+import "../Common/NotificationDockClearance.js" as NotificationDockClearance
 
 DIdleSurface {
     id: root
@@ -23,9 +24,30 @@ DIdleSurface {
 
     readonly property real dpr: modelData ? CompositorService.getScreenScale(modelData) : 1
     readonly property real shadowBuffer: 5
-    // Toasts always drop from the top edge, so they clear whichever chrome owns it.
+    readonly property bool frameVisible: modelData ? CompositorService.frameWindowVisibleForScreen(modelData) : false
     readonly property real islandTopOffset: SettingsData.dankIslandEdgeOffset(modelData, "top")
-    readonly property real toastY: islandTopOffset > 0 ? islandTopOffset + Theme.spacingS : Theme.barHeight - 4 + (SettingsData.getPrimaryBarConfig()?.spacing ?? 4) + 2
+    readonly property real baseToastY: _toastEdgeInset("top")
+    readonly property real toastY: baseToastY
+
+    function _toastEdgeInset(side) {
+        if (!modelData)
+            return Theme.spacingM;
+        const bars = SettingsData.getAdjacentBarInfo(modelData, -1, {
+            id: "toast",
+            screenPreferences: [modelData.name],
+            autoHide: false
+        }, true);
+        return NotificationDockClearance.toastEdgeInsetPx({
+            minMargin: Theme.spacingM,
+            barOffset: side === "bottom" ? bars.bottomBar : bars.topBar,
+            islandOffset: side === "bottom" ? SettingsData.dankIslandEdgeOffset(modelData, "bottom") : islandTopOffset,
+            islandGap: Theme.spacingS,
+            dockOffset: SettingsData.dockConfiguredReservationForEdge(modelData, side),
+            frameOffset: frameVisible ? SettingsData.frameEdgeInsetForSide(modelData, side) : 0,
+            renderPadding: renderPadding,
+            shadowEnabled: Theme.elevationEnabled
+        });
+    }
 
     readonly property bool serviceToastVisible: ToastService.toastVisible
 

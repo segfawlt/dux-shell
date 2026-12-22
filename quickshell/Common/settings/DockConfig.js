@@ -534,3 +534,39 @@ function magnificationFactor(dist, radius, profile) {
         return (Math.exp(-3 * u * u) - Math.exp(-3)) / (1 - Math.exp(-3));
     return 1 - (u * u);
 }
+
+function configuredFiniteOr(value, fallback) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean")
+        return fallback;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function configuredBorderPadding(config, usesNotch) {
+    if (!config || usesNotch === true || config.borderEnabled !== true)
+        return 0;
+    const rawBt = Math.max(0, configuredFiniteOr(config.borderThickness, 1));
+    return rawBt + Math.max(1, rawBt);
+}
+
+function configuredReservation(config, usesNotch, connectedToFrame, includeBorder) {
+    if (!config || !config.enabled)
+        return 0;
+    const rawIconSize = configuredFiniteOr(config.iconSize, 0);
+    const rawSpacing = (config.spacing === null || config.spacing === undefined) ? 0 : (typeof config.spacing === "boolean" ? NaN : Number(config.spacing));
+    if (rawIconSize <= 0 || !Number.isFinite(rawSpacing))
+        return 0;
+    const sanitized = Object.assign({}, config, {
+        iconSize: rawIconSize,
+        spacing: Math.max(0, rawSpacing)
+    });
+    const thickness = Math.max(0, configuredFiniteOr(effectiveThickness(sanitized), 0));
+    if (thickness <= 0)
+        return 0;
+    if (config.mode === "taskbar" || connectedToFrame === true)
+        return thickness;
+    const margin = usesNotch === true ? 0 : Math.max(0, configuredFiniteOr(config.margin, 0));
+    const border = includeBorder === true ? configuredBorderPadding(config, usesNotch === true) : 0;
+    const gap = configuredFiniteOr(config.bottomGap, 0);
+    return Math.max(0, thickness + margin + border + gap);
+}
