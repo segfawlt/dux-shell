@@ -1003,18 +1003,21 @@ PanelWindow {
         }
     }
 
-    // Whether a detached notification corner joins the popout above it.
+    // Whether a detached notification corner joins the popout on its bar side.
     function _notifNearFused(placement) {
         const descriptor = win._notifDescriptor;
-        if (!descriptor.detached)
-            return true;
-        const p = win._popoutBodyGeometry;
-        if (!win._popoutDescriptor.visible || win._popoutDescriptor.screenName !== win._screenName || p.width <= 0 || p.height <= 0)
-            return false;
-        const b = win._notifBodyGeometry;
-        const r = placement === "left" ? win._notifConnectorRadiusLeft : win._notifConnectorRadiusRight;
-        const x = placement === "left" ? b.x - r : b.x + b.width - r;
-        return x >= p.x + win._surfaceRadius && x + 2 * r <= p.x + p.width - win._surfaceRadius && Math.abs(p.y + p.height - b.y) <= 1;
+        return SurfaceGeometry.isNotifNearFused({
+            detached: descriptor.detached,
+            barSide: descriptor.barSide,
+            popoutVisible: win._popoutDescriptor.visible,
+            popoutScreenName: win._popoutDescriptor.screenName,
+            screenName: win._screenName,
+            popoutBody: win._popoutBodyGeometry,
+            notifBody: win._notifBodyGeometry,
+            connectorRadius: placement === "left" ? win._notifConnectorRadiusLeft : win._notifConnectorRadiusRight,
+            surfaceRadius: win._surfaceRadius,
+            placement: placement
+        });
     }
 
     function _notifBodyScene() {

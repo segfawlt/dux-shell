@@ -31,4 +31,8 @@ Singleton {
     function surfaceFor(kind, screenName) {
         return surfaces[key(kind, screenName)] ?? null;
     }
+
+    function avoidRectFor(kind, screenName) {
+        return surfaceFor(kind, screenName)?.activeAvoidRect ?? Qt.rect(0, 0, 0, 0);
+    }
 }

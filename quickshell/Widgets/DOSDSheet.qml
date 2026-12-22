@@ -58,6 +58,8 @@ Item {
     readonly property real sheetY: alongFrom(alignY, compact.y, compact.height, shownSheetHeight)
 
     readonly property rect sheetRect: Qt.rect(Theme.snap(sheetX, dpr), Theme.snap(sheetY, dpr), sheetWidth, shownSheetHeight)
+    readonly property real targetSheetY: alongFrom(alignY, compact.y, compact.height, sheetHeight)
+    readonly property rect targetRect: Qt.rect(Theme.snap(sheetX, dpr), Theme.snap(targetSheetY, dpr), sheetWidth, sheetHeight)
 
     readonly property var springParams: Theme.springPreset("defaultSpatial")
     readonly property real morphTravelPx: Math.max(1, Math.abs(sheetRect.x - compact.x), Math.abs(sheetRect.y - compact.y), Math.abs(sheetRect.width - compact.width), Math.abs(sheetRect.height - compact.height))

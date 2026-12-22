@@ -15,13 +15,24 @@ Singleton {
         repeat: false
         onTriggered: {
             const activeNames = {};
-            for (let i = 0; i < Quickshell.screens.length; i++)
-                activeNames[Quickshell.screens[i].name] = true;
-            for (const screenName in osdManager.currentOSDsByScreen) {
-                if (activeNames[screenName])
-                    continue;
-                osdManager.currentOSDsByScreen[screenName] = null;
+            for (let i = 0; i < Quickshell.screens.length; i++) {
+                const name = Quickshell.screens[i]?.name;
+                if (name && name !== "__proto__")
+                    activeNames[name] = true;
             }
+            const next = {};
+            let changed = false;
+            for (const screenName in osdManager.currentOSDsByScreen) {
+                if (!Object.prototype.hasOwnProperty.call(osdManager.currentOSDsByScreen, screenName) || screenName === "__proto__")
+                    continue;
+                const osd = osdManager.currentOSDsByScreen[screenName];
+                if (Object.prototype.hasOwnProperty.call(activeNames, screenName) && osd)
+                    next[screenName] = osd;
+                else
+                    changed = true;
+            }
+            if (changed)
+                osdManager.currentOSDsByScreen = next;
         }
     }
     Connections {
@@ -32,23 +43,39 @@ Singleton {
     }
 
     function showOSD(osd) {
-        if (!osd || !osd.screen)
+        if (!osd || !osd.screen || !osd.screen.name || osd.screen.name === "__proto__")
             return;
         const screenName = osd.screen.name;
-        const currentOSD = currentOSDsByScreen[screenName];
+        const currentOSD = Object.prototype.hasOwnProperty.call(currentOSDsByScreen, screenName) ? currentOSDsByScreen[screenName] : null;
+        if (currentOSD === osd)
+            return;
 
-        if (currentOSD && currentOSD !== osd) {
-            if (typeof currentOSD.hide === "function") {
-                try {
-                    currentOSD.hide();
-                } catch (e) {
-                    currentOSDsByScreen[screenName] = null;
-                }
-            } else {
-                currentOSDsByScreen[screenName] = null;
-            }
+        // Publish the replacement before hiding the old instance so re-entrant hideOSD keeps the new entry.
+        currentOSDsByScreen = Object.assign({}, currentOSDsByScreen, {
+            [screenName]: osd
+        });
+
+        if (currentOSD && typeof currentOSD.hide === "function") {
+            try {
+                currentOSD.hide();
+            } catch (e) {}
         }
+    }
 
-        currentOSDsByScreen[screenName] = osd;
+    function hideOSD(osd) {
+        if (!osd)
+            return;
+        const next = {};
+        let removed = false;
+        for (const screenName in currentOSDsByScreen) {
+            if (!Object.prototype.hasOwnProperty.call(currentOSDsByScreen, screenName) || screenName === "__proto__")
+                continue;
+            if (currentOSDsByScreen[screenName] === osd)
+                removed = true;
+            else
+                next[screenName] = currentOSDsByScreen[screenName];
+        }
+        if (removed)
+            currentOSDsByScreen = next;
     }
 }

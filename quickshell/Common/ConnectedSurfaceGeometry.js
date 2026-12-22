@@ -252,3 +252,33 @@ function unionBounds(rects, padding, dpr) {
         "height": Math.max(0, snap(maxY - minY + pad * 2, dpr))
     };
 }
+
+function isNotifNearFused(params) {
+    var p = params || {};
+    if (!p.detached)
+        return true;
+    if (p.barSide !== "top" && p.barSide !== "bottom")
+        return false;
+    if (!p.popoutVisible || !p.screenName || p.popoutScreenName !== p.screenName || !p.popoutBody || !p.notifBody)
+        return false;
+    function validNum(val) {
+        return typeof val !== "boolean" && val !== null && val !== "" && isFinite(Number(val));
+    }
+    if (!validNum(p.popoutBody.x) || !validNum(p.popoutBody.y) || !validNum(p.popoutBody.width) || !validNum(p.popoutBody.height) || !validNum(p.notifBody.x) || !validNum(p.notifBody.y) || !validNum(p.notifBody.width) || !validNum(p.notifBody.height))
+        return false;
+    var px = Number(p.popoutBody.x);
+    var py = Number(p.popoutBody.y);
+    var pw = Number(p.popoutBody.width);
+    var ph = Number(p.popoutBody.height);
+    var bx = Number(p.notifBody.x);
+    var by = Number(p.notifBody.y);
+    var bw = Number(p.notifBody.width);
+    var bh = Number(p.notifBody.height);
+    if (pw <= 0 || ph <= 0 || bw <= 0 || bh <= 0)
+        return false;
+    var r = Math.max(0, validNum(p.connectorRadius) ? Number(p.connectorRadius) : 0);
+    var sr = Math.max(0, validNum(p.surfaceRadius) ? Number(p.surfaceRadius) : 0);
+    var x = p.placement === "left" ? bx - r : bx + bw - r;
+    var touchesY = p.barSide === "bottom" ? Math.abs(by + bh - py) <= 1 : Math.abs(py + ph - by) <= 1;
+    return x >= px + sr && x + 2 * r <= px + pw - sr && touchesY;
+}

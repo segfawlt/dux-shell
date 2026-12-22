@@ -7,6 +7,7 @@ import qs.DCommon.Widgets
 import qs.Widgets
 import "../Common/Format.js" as Format
 import "../Common/NotificationDockClearance.js" as NotificationDockClearance
+import "../Common/OverlayAvoidance.js" as OverlayAvoidance
 
 DIdleSurface {
     id: root
@@ -20,6 +21,7 @@ DIdleSurface {
     property bool shouldBeVisible: false
     readonly property bool presented: shouldBeVisible && frameGate.ready
     property real frozenWidth: 0
+    property real frozenY: 0
     readonly property string copiedText: I18n.tr("Copied!", "toast feedback after copying text to clipboard")
 
     readonly property real dpr: modelData ? CompositorService.getScreenScale(modelData) : 1
@@ -27,7 +29,8 @@ DIdleSurface {
     readonly property bool frameVisible: modelData ? CompositorService.frameWindowVisibleForScreen(modelData) : false
     readonly property real islandTopOffset: SettingsData.dankIslandEdgeOffset(modelData, "top")
     readonly property real baseToastY: _toastEdgeInset("top")
-    readonly property real toastY: baseToastY
+    readonly property real bottomToastInset: _toastEdgeInset("bottom")
+    readonly property rect osdAvoidRect: IdleSurfaces.avoidRectFor("osd", modelData?.name ?? "")
 
     function _toastEdgeInset(side) {
         if (!modelData)
@@ -57,6 +60,7 @@ DIdleSurface {
             return;
         }
         frozenWidth = toast.width;
+        frozenY = liveToastY;
         shouldBeVisible = false;
         closeTimer.restart();
     }
@@ -66,6 +70,7 @@ DIdleSurface {
         interval: Theme.expressiveDurations.expressiveSlowEffects + 50
     }
 
+    kind: "toast"
     screen: modelData
     active: shouldBeVisible || closeTimer.running
     maskItem: toast
@@ -81,7 +86,27 @@ DIdleSurface {
     readonly property real toastHeight: Theme.px(toastContent.height + Theme.spacingL * 2, dpr)
 
     readonly property real surfaceX: Math.max(0, Theme.snap((modelData?.width ?? 1920) / 2 - toastWidth / 2 - shadowBuffer, dpr))
+    readonly property real liveToastY: OverlayAvoidance.toastAvoidedYPx({
+        baseY: baseToastY,
+        toastX: surfaceX + shadowBuffer,
+        toastWidth: toastWidth,
+        toastHeight: toastHeight,
+        osdRect: osdAvoidRect,
+        gap: Theme.popupDistance,
+        screenHeight: modelData?.height ?? 1080,
+        bottomInset: bottomToastInset
+    })
+    readonly property real toastY: shouldBeVisible ? liveToastY : frozenY
     readonly property real surfaceY: Math.max(0, Theme.snap(toastY - shadowBuffer, dpr))
+    activeAvoidRect: shouldBeVisible ? Qt.rect(surfaceX + shadowBuffer, surfaceY + shadowBuffer, toastWidth, toastHeight) : Qt.rect(0, 0, 0, 0)
+
+    function _fitVisibleToast() {
+        if (shouldBeVisible && boundsSupported)
+            fitBounds();
+    }
+
+    onSurfaceYChanged: Qt.callLater(_fitVisibleToast)
+    onToastHeightChanged: Qt.callLater(_fitVisibleToast)
 
     Rectangle {
         id: toast

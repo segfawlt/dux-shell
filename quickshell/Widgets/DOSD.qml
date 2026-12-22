@@ -61,6 +61,7 @@ Item {
             return;
         }
         shouldBeVisible = false;
+        OSDManager.hideOSD(root);
         closeTimer.restart();
     }
 
@@ -125,7 +126,10 @@ Item {
     function _detach() {
         surfaceRoot.parent = root;
         _attachedScreenName = "";
+        OSDManager.hideOSD(root);
     }
+
+    Component.onDestruction: OSDManager.hideOSD(root)
 
     onAttachedChanged: {
         if (attached)
@@ -284,6 +288,16 @@ Item {
     readonly property real frameX: Math.max(0, Theme.snap(alignedX - shadowBuffer, dpr))
     readonly property real frameY: Math.max(0, Theme.snap(alignedY - shadowBuffer, dpr))
     readonly property rect renderBounds: Qt.rect(frameX, frameY, alignedWidth + shadowBuffer * 2, alignedHeight + shadowBuffer * 2)
+    readonly property rect avoidRect: {
+        if (!shouldBeVisible)
+            return Qt.rect(0, 0, 0, 0);
+        if (expanded && sheetLoader.item) {
+            const tr = sheetLoader.item.targetRect;
+            if (tr.width > 0 && tr.height > 0)
+                return tr;
+        }
+        return Qt.rect(frameX + shadowBuffer, frameY + shadowBuffer, alignedWidth, alignedHeight);
+    }
 
     readonly property var scaleSpringParams: Theme.springPreset("fastSpatial")
 

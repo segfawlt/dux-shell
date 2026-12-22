@@ -12,6 +12,7 @@ PanelWindow {
     property bool renders: true
     property Item maskItem: null
     property rect requestedBounds: Qt.rect(0, 0, 0, 0)
+    property rect activeAvoidRect: Qt.rect(0, 0, 0, 0)
     property rect _envelope: Qt.rect(0, 0, 0, 0)
     readonly property rect renderBounds: active && boundsSupported ? _envelope : Qt.rect(0, 0, 0, 0)
     readonly property bool bounded: renderBounds.width > 0 && renderBounds.height > 0
@@ -26,6 +27,7 @@ PanelWindow {
     readonly property real bandOriginX: band === "right" ? screenWidth - bandExtent : band === "column" ? Math.round((screenWidth - bandExtent) / 2) : 0
     readonly property real bandX: bounded ? renderBounds.x : bandOriginX
     readonly property real bandY: bounded ? renderBounds.y : band === "bottom" ? screenHeight - bandExtent : band === "row" ? Math.round((screenHeight - bandExtent) / 2) : 0
+    property string _registeredKind: ""
     property string _registeredName: ""
     // Without render control an inputOnly window still renders, on its own thread and buffers.
     // Hyprland shows a resized layer's old geometry for a frame.
@@ -85,10 +87,17 @@ PanelWindow {
         Qt.callLater(() => _mapped = true);
     }
 
-    function _register() {
+    function _syncRegistration() {
         const name = screen?.name ?? "";
+        if (_registeredKind === kind && _registeredName === name)
+            return;
+        if (_registeredKind && _registeredName)
+            IdleSurfaces.unregister(_registeredKind, _registeredName, root);
+        _registeredKind = "";
+        _registeredName = "";
         if (!kind || !name)
             return;
+        _registeredKind = kind;
         _registeredName = name;
         IdleSurfaces.register(kind, name, root);
     }
@@ -101,14 +110,18 @@ PanelWindow {
         }
         _shown = active;
     }
+    onScreenChanged: _syncRegistration()
+    onKindChanged: _syncRegistration()
     onRequestedBoundsChanged: growBounds()
     Component.onCompleted: {
         fitBounds();
         _shown = active;
-        _register();
+        _syncRegistration();
     }
     Component.onDestruction: {
-        if (_registeredName)
-            IdleSurfaces.unregister(kind, _registeredName, root);
+        if (_registeredKind && _registeredName)
+            IdleSurfaces.unregister(_registeredKind, _registeredName, root);
+        _registeredKind = "";
+        _registeredName = "";
     }
 }

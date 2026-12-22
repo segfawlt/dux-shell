@@ -7,7 +7,14 @@ DIdleSurface {
     id: root
 
     readonly property int hostCount: hostItem.children.length
-    readonly property var activeHost: hostCount > 0 ? (hostItem.children[hostCount - 1].host ?? null) : null
+    readonly property var activeHost: {
+        for (let i = hostCount - 1; i >= 0; i--) {
+            const host = hostItem.children[i]?.host ?? null;
+            if (host?.shouldBeVisible)
+                return host;
+        }
+        return hostCount > 0 ? (hostItem.children[hostCount - 1]?.host ?? null) : null;
+    }
     readonly property alias hostItem: hostItem
 
     requestedBounds: {
@@ -31,6 +38,7 @@ DIdleSurface {
     kind: "osd"
     active: hostCount > 0
     maskItem: activeHost?.maskItem ?? null
+    activeAvoidRect: activeHost?.avoidRect ?? Qt.rect(0, 0, 0, 0)
 
     WlrLayershell.namespace: "dms:osd"
     WlrLayershell.layer: LayerShell.fromEnv("DMS_OSD_LAYER", WlrLayer.Overlay, {
