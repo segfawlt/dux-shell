@@ -12,8 +12,8 @@ Row {
     required property var player
     required property var presentation
 
-    readonly property var focusTargets: [lyricsButton, volumeButton, devicesButton, playersButton]
-    readonly property var panelButtons: [volumeButton, devicesButton, playersButton]
+    readonly property var focusTargets: [lyricsButton, volumeButton, devicesButton]
+    readonly property var panelButtons: [volumeButton, devicesButton]
 
     height: Theme.buttonHeightS
     spacing: Theme.spacingXS
@@ -55,14 +55,6 @@ Row {
         iconName: AudioService.sinkIcon(AudioService.sink)
 
         MediaSinkMute {}
-    }
-
-    GroupButton {
-        id: playersButton
-        panelId: "players"
-        tooltipText: I18n.tr("Players", "Media player selection")
-        visible: (root.player.mediaSources?.length || 0) === 1
-        iconName: "assistant_device"
     }
 
     component GroupButton: DIconButton {

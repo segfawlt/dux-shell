@@ -89,6 +89,10 @@ Item {
     readonly property bool streamFocused: !!focusedStreamEntry
     readonly property string activeSourceKey: focusedStreamEntry ? focusedStreamEntry.key : MediaSources.mprisKey(activePlayer)
     readonly property int liveSourceCount: (mediaSources || []).filter(s => s.kind === "mpris" ? s.player?.playbackState === MprisPlaybackState.Playing : (!!s.stream && !AudioService.isSilent(s.stream))).length
+    readonly property int focusedSourceIndex: MediaSources.activeSourceIndex(mediaSources || [], activeSourceKey)
+    readonly property var focusedSourceEntry: focusedSourceIndex >= 0 ? ((mediaSources || [])[focusedSourceIndex] ?? null) : null
+    readonly property bool focusedSourceLive: !!focusedSourceEntry && (focusedSourceEntry.kind === "mpris" ? focusedSourceEntry.player?.playbackState === MprisPlaybackState.Playing : (!!focusedSourceEntry.stream && !AudioService.isSilent(focusedSourceEntry.stream)))
+    readonly property int otherLiveCount: Math.max(0, liveSourceCount - (focusedSourceLive ? 1 : 0))
 
     readonly property bool useArtAccent: !streamFocused && MediaAccentService.artAccent
     readonly property color accent: useArtAccent ? MediaAccentService.accent : Theme.primary
