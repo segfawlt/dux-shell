@@ -919,7 +919,7 @@ Item {
                         width: seg.vizSize
                         height: seg.vizSize
                         maxBarHeight: Math.max(minBarHeight, height - Theme.spacingXXS)
-                        isPlaying: seg.isSelected && !seg.isHidden && seg.cavaActive && root.playerLive && !Theme.reduceMotion
+                        isPlaying: !seg.isHidden && (seg.showLabel || seg.labelReveal > 0) && seg.cavaActive && root.playerLive && !Theme.reduceMotion
                         idleIconName: seg.status.icon
                         opacity: seg.labelReveal
                         barColor: seg.contentColor
