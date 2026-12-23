@@ -64,9 +64,24 @@ TestCase {
         compare(preLayout.slots[2].tier, "active");
         compare(preLayout.showOverflow, false);
 
+        const fitTwo = MediaSources.layoutSourceStrip(2, 0, 230, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 112,
+            comfortActiveWidth: 140,
+            minLabeledWidth: 80,
+            maxLabeledWidth: 140,
+            maxActiveWidth: 112
+        }, 0);
+        compare(fitTwo.showOverflow, false);
+        compare(fitTwo.slots[1].tier, "labeled");
+        compare(fitTwo.slots[1].targetWidth, 112);
+
         const fitSix = MediaSources.layoutSourceStrip(6, 1, 350, metrics, 0);
         compare(fitSix.showOverflow, false);
         compare(fitSix.hiddenCount, 0);
+        compare(fitSix.slots[0].tier, "full");
         compare(fitSix.slots[0].targetWidth, 32);
 
         const overflowEight = MediaSources.layoutSourceStrip(8, 7, 350, metrics, 0);

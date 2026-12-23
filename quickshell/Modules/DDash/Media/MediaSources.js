@@ -517,6 +517,8 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     const overflowW = Math.max(1, Math.floor(Number(m.overflowWidth) || 36));
     const minActiveW = Math.max(fullW, Math.floor(Number(m.minActiveWidth) || 112));
     const comfortActiveW = Math.max(minActiveW, Math.floor(Number(m.comfortActiveWidth) || 140));
+    const minLabeledW = Math.max(fullW * 2, Math.floor(Number(m.minLabeledWidth) || Math.round(minActiveW * 0.72)));
+    const maxLabeledW = Math.max(minLabeledW, Math.floor(Number(m.maxLabeledWidth) || comfortActiveW));
     const w = Math.max(0, Math.floor(Number(railWidth) || 0));
     const maxActiveW = Math.max(minActiveW, Math.floor(Number(m.maxActiveWidth) || minActiveW));
 
@@ -583,13 +585,17 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     const fitActiveFloor = n <= 4 ? minActiveW : Math.min(maxActiveW, comfortActiveW);
     if (availForActive >= fitActiveFloor) {
         const actCap = Math.min(maxActiveW, availForActive);
+        const perSibling = Math.floor((w - actCap - (n - 1) * gap) / (n - 1));
+        const promoteLabeled = perSibling >= minLabeledW && actCap >= minLabeledW;
+        const labeledCap = promoteLabeled ? Math.min(actCap, maxLabeledW, perSibling) : fullW;
+        const siblingTier = promoteLabeled ? "labeled" : "full";
         const allSlots = new Array(n);
         for (let i = 0; i < n; i++) {
             const isAct = i === active;
             allSlots[i] = {
                 index: i,
-                tier: isAct ? "active" : "full",
-                targetWidth: isAct ? actCap : fullW
+                tier: isAct ? "active" : siblingTier,
+                targetWidth: isAct ? actCap : labeledCap
             };
         }
         return {
@@ -601,7 +607,7 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
             hiddenCount: 0,
             hiddenIndices: [],
             slots: allSlots,
-            totalMaxWidth: actCap + siblingCost
+            totalMaxWidth: actCap + (n - 1) * (labeledCap + gap)
         };
     }
 

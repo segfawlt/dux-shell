@@ -678,6 +678,32 @@ test("layoutSourceStrip fits 4 sources at 230px and up to 7 slim 32px sources at
     assert.equal(bento7.totalMaxWidth, 350);
 });
 
+test("layoutSourceStrip promotes unfocused pills to labeled tier when spare width fits and collapses to 32px when tight", () => {
+    const mat2 = MediaSources.layoutSourceStrip(2, 0, 230, stripMetricsFor(230), 0);
+    assert.equal(mat2.showOverflow, false);
+    assert.deepEqual(Array.from(mat2.slots, s => s.tier), ["active", "labeled"]);
+    assert.equal(mat2.slots[0].targetWidth, 112);
+    assert.equal(mat2.slots[1].targetWidth, 112);
+    assert.ok(mat2.totalMaxWidth <= 230);
+
+    const mat3 = MediaSources.layoutSourceStrip(3, 0, 230, stripMetricsFor(230), 0);
+    assert.equal(mat3.showOverflow, false);
+    assert.deepEqual(Array.from(mat3.slots, s => s.tier), ["active", "full", "full"]);
+    assert.equal(mat3.slots[1].targetWidth, 32);
+
+    const bento3 = MediaSources.layoutSourceStrip(3, 1, 350, stripMetricsFor(350), 0);
+    assert.equal(bento3.showOverflow, false);
+    assert.deepEqual(Array.from(bento3.slots, s => s.tier), ["labeled", "active", "labeled"]);
+    assert.equal(bento3.slots[0].targetWidth, 92);
+    assert.equal(bento3.slots[2].targetWidth, 92);
+    assert.ok(bento3.totalMaxWidth <= 350);
+
+    const bento4 = MediaSources.layoutSourceStrip(4, 1, 350, stripMetricsFor(350), 0);
+    assert.equal(bento4.showOverflow, false);
+    assert.deepEqual(Array.from(bento4.slots, s => s.tier), ["full", "active", "full", "full"]);
+    assert.equal(bento4.slots[0].targetWidth, 32);
+});
+
 test("layoutSourceStrip pins active source in visible window and emits 36px overflow button on wide overflow", () => {
     const w = 350;
     const m = stripMetricsFor(w, 2);

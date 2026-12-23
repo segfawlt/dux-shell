@@ -42,6 +42,8 @@ Item {
     readonly property real overflowSegmentWidth: Theme.iconSizeSmall + (Theme.spacingS + Theme.spacingXXS) * 2
     readonly property real minActiveSegmentWidth: Theme.buttonHeightM * 2
     readonly property real comfortActiveSegmentWidth: minActiveSegmentWidth + Theme.spacingM * 2 + Theme.spacingXS
+    readonly property real minLabeledSegmentWidth: Theme.buttonHeightS * 2
+    readonly property real maxLabeledSegmentWidth: comfortActiveSegmentWidth
     readonly property real maxActiveSegmentWidth: Math.max(comfortActiveSegmentWidth, Math.round(width * DashMetrics.mediaSourceActiveWidthRatio))
     readonly property real liveDotSize: Theme.spacingXS + Theme.spacingXXS
     readonly property real liveDotOverlap: Theme.spacingXS
@@ -51,6 +53,8 @@ Item {
         overflowWidth: overflowSegmentWidth,
         minActiveWidth: minActiveSegmentWidth,
         comfortActiveWidth: comfortActiveSegmentWidth,
+        minLabeledWidth: minLabeledSegmentWidth,
+        maxLabeledWidth: maxLabeledSegmentWidth,
         maxActiveWidth: maxActiveSegmentWidth
     })
     readonly property var stripLayout: MediaSources.layoutSourceStrip(sources.length, activeIndex, width, stripMetrics, windowStart)
@@ -667,35 +671,44 @@ Item {
         readonly property string tier: slotInfo?.tier ?? "hidden"
         readonly property bool isHidden: tier === "hidden"
         readonly property bool isSelected: tier === "active" || (!!sourceEntry && sourceEntry.key === root.activeKey && !isHidden)
+        readonly property bool isLabeled: !isSelected && tier === "labeled"
+        readonly property bool showLabel: isSelected || isLabeled
         readonly property bool isMpris: sourceEntry?.kind === "mpris" && !!sourceEntry?.player
         readonly property bool isPlaying: isMpris && sourceEntry.player.playbackState === MprisPlaybackState.Playing
         readonly property bool isMuted: !isMpris && (!sourceEntry?.stream || AudioService.isSilent(sourceEntry.stream))
         readonly property bool isLive: isMpris ? isPlaying : !isMuted
         readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener !== overflowSeg
         readonly property string labelText: sourceEntry?.chipLabel ?? root.player.presentation?.identity ?? ""
-        readonly property real activeWidthCap: slotInfo?.targetWidth ?? root.maxActiveSegmentWidth
+        readonly property real slotWidthCap: slotInfo?.targetWidth ?? (isSelected ? root.maxActiveSegmentWidth : root.fullSegmentWidth)
         readonly property real padH: isSelected ? Theme.spacingM : Theme.spacingS
         readonly property real compactContentWidth: root.compactContentWidth
         readonly property real vizSize: Theme.iconSizeSmall - Theme.spacingXXS
-        readonly property real maxLabelWidth: Math.max(
-            0,
-            activeWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS * 3 - vizSize - Theme.iconSizeSmall
-        )
+        readonly property real maxLabelWidth: {
+            if (isSelected)
+                return Math.max(0, slotWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS * 3 - vizSize - Theme.iconSizeSmall);
+            if (isLabeled)
+                return Math.max(0, slotWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS);
+            return 0;
+        }
         readonly property real revealedLabelWidth: Math.min(Math.ceil(labelMetrics.advanceWidth), maxLabelWidth)
-        readonly property real extraSelectedWidth: Theme.spacingXS * 3 + revealedLabelWidth + vizSize + Theme.iconSizeSmall
+        readonly property real labelExtraWidth: revealedLabelWidth > 0 ? (Theme.spacingXS + revealedLabelWidth) : 0
+        readonly property real controlsExtraWidth: Theme.spacingXS * 2 + vizSize + Theme.iconSizeSmall
         readonly property string sourceKey: sourceEntry?.key ?? ""
         readonly property string hoverTooltipText: root.sourceStatusText(sourceEntry, isSelected)
         readonly property real targetWidth: {
             if (isHidden)
                 return 0;
             if (isSelected)
-                return Math.min(activeWidthCap, Math.round(compactContentWidth + extraSelectedWidth + padH * 2));
+                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + controlsExtraWidth + padH * 2));
+            if (isLabeled)
+                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + padH * 2));
             return slotInfo?.targetWidth ?? root.fullSegmentWidth;
         }
         readonly property real rawWidth: Math.max(0, Math.round(widthSpring.value))
         readonly property bool springRunning: widthSpring.running
 
-        property real labelReveal: isSelected ? 1 : 0
+        property real labelReveal: showLabel ? 1 : 0
+        property real controlsReveal: isSelected ? 1 : 0
 
         onTargetWidthChanged: widthSpring.retarget(targetWidth)
         onIsHiddenChanged: {
@@ -719,6 +732,14 @@ Item {
         }
 
         Behavior on labelReveal {
+            enabled: root.animationsActive
+            DCommon.DAnim {
+                duration: Theme.expressiveDurations.expressiveEffects
+                easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
+            }
+        }
+
+        Behavior on controlsReveal {
             enabled: root.animationsActive
             DCommon.DAnim {
                 duration: Theme.expressiveDurations.expressiveEffects
@@ -773,7 +794,7 @@ Item {
             anchors.centerIn: parent
             visible: !seg.isHidden
             clip: true
-            implicitWidth: Math.min(Math.max(0, seg.width - seg.padH * 2), Math.round(seg.compactContentWidth + seg.extraSelectedWidth * seg.labelReveal))
+            implicitWidth: Math.min(Math.max(0, seg.width - seg.padH * 2), Math.round(seg.compactContentWidth + seg.labelExtraWidth * seg.labelReveal + seg.controlsExtraWidth * seg.controlsReveal))
             implicitHeight: segRow.implicitHeight
 
             Row {
@@ -808,7 +829,7 @@ Item {
                 }
 
                 Item {
-                    visible: segLabelSlot.visible
+                    visible: segLabelSlot.visible && seg.labelExtraWidth > 0
                     width: Math.round(Theme.spacingXS * seg.labelReveal)
                     height: Theme.outlineWidth
                 }
@@ -817,7 +838,7 @@ Item {
                     id: segLabelSlot
 
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: seg.isSelected || seg.labelReveal > 0
+                    visible: (seg.showLabel || seg.labelReveal > 0) && seg.revealedLabelWidth > 0
                     width: Math.round(seg.revealedLabelWidth * seg.labelReveal)
                     height: segLabel.implicitHeight
                     clip: true
@@ -847,7 +868,7 @@ Item {
 
                 Item {
                     visible: vizSlot.visible
-                    width: Math.round(Theme.spacingXS * seg.labelReveal)
+                    width: Math.round(Theme.spacingXS * seg.controlsReveal)
                     height: Theme.outlineWidth
                 }
 
@@ -855,8 +876,8 @@ Item {
                     id: vizSlot
 
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: seg.isSelected || seg.labelReveal > 0
-                    width: Math.round(seg.vizSize * seg.labelReveal)
+                    visible: seg.isSelected || seg.controlsReveal > 0
+                    width: Math.round(seg.vizSize * seg.controlsReveal)
                     height: seg.vizSize
                     clip: true
 
@@ -867,7 +888,7 @@ Item {
                         maxBarHeight: Math.max(minBarHeight, height - Theme.spacingXXS)
                         isPlaying: seg.isSelected && !seg.isHidden && seg.isPlaying && root.playerLive && !Theme.reduceMotion
                         idleIconName: root.centerStatusIcon(seg.sourceEntry)
-                        opacity: seg.labelReveal
+                        opacity: seg.controlsReveal
                         barColor: seg.contentColor
 
                         Behavior on barColor {
@@ -882,7 +903,7 @@ Item {
 
                 Item {
                     visible: chevronSlot.visible
-                    width: Math.round(Theme.spacingXS * seg.labelReveal)
+                    width: Math.round(Theme.spacingXS * seg.controlsReveal)
                     height: Theme.outlineWidth
                 }
 
@@ -890,8 +911,8 @@ Item {
                     id: chevronSlot
 
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: seg.isSelected || seg.labelReveal > 0
-                    width: Math.round(Theme.iconSizeSmall * seg.labelReveal)
+                    visible: seg.isSelected || seg.controlsReveal > 0
+                    width: Math.round(Theme.iconSizeSmall * seg.controlsReveal)
                     height: Theme.iconSizeSmall
                     clip: true
 
@@ -899,7 +920,7 @@ Item {
                         anchors.centerIn: parent
                         name: seg.sheetOpen ? "expand_less" : "expand_more"
                         size: Theme.iconSizeSmall
-                        opacity: seg.labelReveal
+                        opacity: seg.controlsReveal
                         color: seg.contentColor
 
                         Behavior on color {
@@ -915,7 +936,7 @@ Item {
         }
 
         Rectangle {
-            readonly property real dotOpacity: seg.isLive ? Math.max(0, 1 - seg.labelReveal) : 0
+            readonly property real dotOpacity: seg.isLive ? Math.max(0, 1 - seg.controlsReveal) : 0
 
             visible: !seg.isHidden && dotOpacity > 0 && seg.width >= Theme.iconSizeSmall
             opacity: dotOpacity
