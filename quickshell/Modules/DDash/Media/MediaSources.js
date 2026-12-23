@@ -720,3 +720,85 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
         totalMaxWidth: totalMaxWidth
     };
 }
+
+function _streamVolumeIcon(volume, muted) {
+    if (muted)
+        return "volume_off";
+    const v = Number(volume);
+    if (!(v > 0))
+        return "volume_mute";
+    return v <= 0.33 ? "volume_down" : "volume_up";
+}
+
+function resolveSourceStatus(state) {
+    if (!state || !state.kind) {
+        return {
+            icon: "music_note",
+            stateKey: "stopped",
+            live: false,
+            cavaActive: false,
+            appFallbackIcon: "music_note"
+        };
+    }
+
+    if (state.kind === "mpris") {
+        const streamSilent = !!state.hasStreamAudio && (!!state.streamMuted || !(Number(state.streamVolume) > 0));
+        const playerSilent = !!state.playerVolumeMuted;
+        const isPlaying = state.playbackState === "playing";
+        const isPaused = state.playbackState === "paused";
+
+        let icon = "music_note";
+        let stateKey = "stopped";
+        if (streamSilent) {
+            icon = _streamVolumeIcon(state.streamVolume, state.streamMuted);
+            stateKey = "muted";
+        } else if (playerSilent) {
+            icon = "music_off";
+            stateKey = "muted";
+        } else if (isPlaying) {
+            icon = "graphic_eq";
+            stateKey = "playing";
+        } else if (isPaused) {
+            icon = "pause";
+            stateKey = "paused";
+        }
+
+        const live = isPlaying && !streamSilent && !playerSilent;
+        return {
+            icon: icon,
+            stateKey: stateKey,
+            live: live,
+            cavaActive: live,
+            appFallbackIcon: "music_note"
+        };
+    }
+
+    if (!state.hasStreamAudio) {
+        if (state.held) {
+            return {
+                icon: "volume_up",
+                stateKey: "active",
+                live: true,
+                cavaActive: false,
+                appFallbackIcon: "volume_up"
+            };
+        }
+        return {
+            icon: "volume_off",
+            stateKey: "muted",
+            live: false,
+            cavaActive: false,
+            appFallbackIcon: "volume_off"
+        };
+    }
+
+    const silent = !!state.streamMuted || !(Number(state.streamVolume) > 0);
+    const volIcon = _streamVolumeIcon(state.streamVolume, state.streamMuted);
+    return {
+        icon: volIcon,
+        stateKey: silent ? "muted" : "active",
+        live: !silent,
+        cavaActive: false,
+        appFallbackIcon: volIcon
+    };
+}

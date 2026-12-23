@@ -104,4 +104,55 @@ TestCase {
         compare(tightMaterial.end, 2);
         compare(tightMaterial.hiddenCount, 4);
     }
+
+    function test_resolveSourceStatusMatchesDuxIconsInQv4() {
+        const playing = MediaSources.resolveSourceStatus({
+            kind: "mpris",
+            playbackState: "playing",
+            hasStreamAudio: true,
+            streamMuted: false,
+            streamVolume: 0.7,
+            held: false,
+            playerVolumeMuted: false
+        });
+        compare(playing.icon, "graphic_eq");
+        compare(playing.live, true);
+        compare(playing.cavaActive, true);
+
+        const paused = MediaSources.resolveSourceStatus({
+            kind: "mpris",
+            playbackState: "paused",
+            hasStreamAudio: false,
+            streamMuted: false,
+            streamVolume: 0,
+            held: false,
+            playerVolumeMuted: false
+        });
+        compare(paused.icon, "pause");
+        compare(paused.live, false);
+
+        const mutedStreamMpris = MediaSources.resolveSourceStatus({
+            kind: "mpris",
+            playbackState: "playing",
+            hasStreamAudio: true,
+            streamMuted: true,
+            streamVolume: 0.7,
+            held: false,
+            playerVolumeMuted: false
+        });
+        compare(mutedStreamMpris.icon, "volume_off");
+        compare(mutedStreamMpris.cavaActive, false);
+
+        const lowStream = MediaSources.resolveSourceStatus({
+            kind: "stream",
+            playbackState: "stopped",
+            hasStreamAudio: true,
+            streamMuted: false,
+            streamVolume: 0.2,
+            held: false,
+            playerVolumeMuted: false
+        });
+        compare(lowStream.icon, "volume_down");
+        compare(lowStream.appFallbackIcon, "volume_down");
+    }
 }

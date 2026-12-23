@@ -768,3 +768,209 @@ test("layoutSourceStrip collapses unfocused icons to [Active | ...] when space i
         }
     }
 });
+
+test("resolveSourceStatus matches dux-shell status icons, mute overrides, and held stream grace", () => {
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus(null) }, {
+        icon: "music_note",
+        stateKey: "stopped",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.8,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "graphic_eq",
+        stateKey: "playing",
+        live: true,
+        cavaActive: true,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "paused",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.8,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "pause",
+        stateKey: "paused",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "stopped",
+        hasStreamAudio: false,
+        streamMuted: false,
+        streamVolume: 0,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "music_note",
+        stateKey: "stopped",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    // Playing MPRIS with muted paired PipeWire stream suppresses Cava and shows volume_off
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: true,
+        streamVolume: 0.8,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    // Playing MPRIS with 0% unmuted paired PipeWire stream suppresses Cava and shows volume_mute
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_mute",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    // Playing MPRIS at 0% player volume shows music_off even when paired PipeWire stream is at 100%
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 1,
+        held: false,
+        playerVolumeMuted: true
+    }) }, {
+        icon: "music_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    // Raw PipeWire stream 4-tier volume icons + held seek grace
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.75,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_up",
+        stateKey: "active",
+        live: true,
+        cavaActive: false,
+        appFallbackIcon: "volume_up"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.25,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_down",
+        stateKey: "active",
+        live: true,
+        cavaActive: false,
+        appFallbackIcon: "volume_down"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_mute",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "volume_mute"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: true,
+        streamMuted: true,
+        streamVolume: 0.6,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "volume_off"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: false,
+        streamMuted: false,
+        streamVolume: 0,
+        held: true,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_up",
+        stateKey: "active",
+        live: true,
+        cavaActive: false,
+        appFallbackIcon: "volume_up"
+    });
+
+    assert.deepEqual({ ...MediaSources.resolveSourceStatus({
+        kind: "stream",
+        playbackState: "stopped",
+        hasStreamAudio: false,
+        streamMuted: false,
+        streamVolume: 0,
+        held: false,
+        playerVolumeMuted: false
+    }) }, {
+        icon: "volume_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "volume_off"
+    });
+});

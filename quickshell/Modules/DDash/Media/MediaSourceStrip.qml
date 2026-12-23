@@ -207,36 +207,68 @@ Item {
             windowStart = next;
     }
 
-    function isSourceEntryLive(entry) {
+    function entryStatus(entry) {
         if (!entry)
-            return false;
-        if (entry.kind === "mpris" && !!entry.player)
-            return entry.player.playbackState === MprisPlaybackState.Playing;
-        return !!entry.stream && !AudioService.isSilent(entry.stream);
+            return MediaSources.resolveSourceStatus(null);
+        const isMpris = entry.kind === "mpris" && !!entry.player;
+        const stream = entry.stream ?? null;
+        const audio = stream?.audio ?? null;
+        const hasStreamAudio = !!audio;
+        const streamMuted = hasStreamAudio && !!audio.muted;
+        const streamVolume = hasStreamAudio ? AudioService.getNodeVolume(stream) : 0;
+        if (isMpris) {
+            const p = entry.player;
+            const pb = p.playbackState === MprisPlaybackState.Playing
+                ? "playing"
+                : (p.playbackState === MprisPlaybackState.Paused ? "paused" : "stopped");
+            const id = String(p.identity ?? "").toLowerCase();
+            const isChrome = id.includes("chrome") || id.includes("chromium");
+            const isActPlayer = !root.player.streamFocused && p === root.player.activePlayer;
+            const playerVolSupported = isActPlayer ? !!root.player.usePlayerVolume : (!!p.volumeSupported && !isChrome);
+            const playerVol = isActPlayer ? root.player.currentVolume : (p.volume ?? 1);
+            const playerVolumeMuted = playerVolSupported && !(playerVol > 0);
+            return MediaSources.resolveSourceStatus({
+                kind: "mpris",
+                playbackState: pb,
+                hasStreamAudio: hasStreamAudio,
+                streamMuted: streamMuted,
+                streamVolume: streamVolume,
+                held: false,
+                playerVolumeMuted: playerVolumeMuted
+            });
+        }
+        return MediaSources.resolveSourceStatus({
+            kind: "stream",
+            playbackState: "stopped",
+            hasStreamAudio: hasStreamAudio,
+            streamMuted: streamMuted,
+            streamVolume: streamVolume,
+            held: !!entry.held,
+            playerVolumeMuted: false
+        });
     }
 
-    function sourceStatusText(entry, isActiveCenter) {
+    function isSourceEntryLive(entry) {
+        return entryStatus(entry).live;
+    }
+
+    function sourceStatusText(entry, isActiveCenter, precomputedStatus) {
         if (!entry)
             return "";
-        const isMpris = entry.kind === "mpris" && !!entry.player;
-        const isPlaying = isMpris && entry.player.playbackState === MprisPlaybackState.Playing;
-        const isSilent = !isMpris && (!entry.stream || AudioService.isSilent(entry.stream));
-        const stateLabel = isMpris
-            ? (isPlaying ? I18n.tr("Playing", "Audio output currently playing media") : I18n.tr("Paused"))
-            : (isSilent ? I18n.tr("Muted") : I18n.tr("Active", "Unmuted audio stream status"));
+        const st = precomputedStatus ?? entryStatus(entry);
+        let stateLabel = I18n.tr("Stopped");
+        if (st.stateKey === "playing")
+            stateLabel = I18n.tr("Playing", "Audio output currently playing media");
+        else if (st.stateKey === "paused")
+            stateLabel = I18n.tr("Paused");
+        else if (st.stateKey === "muted")
+            stateLabel = I18n.tr("Muted");
+        else if (st.stateKey === "active")
+            stateLabel = I18n.tr("Active", "Unmuted audio stream status");
         const base = entry.tooltip || entry.chipLabel || "";
         return isActiveCenter
             ? [base, stateLabel, I18n.tr("Players", "Media player selection")].filter(Boolean).join(" · ")
             : [base, stateLabel].filter(Boolean).join(" · ");
-    }
-
-    function centerStatusIcon(entry) {
-        if (!entry)
-            return "music_note";
-        const isMpris = entry.kind === "mpris" && !!entry.player;
-        if (isMpris)
-            return entry.player.playbackState === MprisPlaybackState.Playing ? "graphic_eq" : "play_arrow";
-        return (!entry.stream || AudioService.isSilent(entry.stream)) ? "volume_off" : "volume_up";
     }
 
     function dismissStripTooltip() {
@@ -674,9 +706,9 @@ Item {
         readonly property bool isLabeled: !isSelected && tier === "labeled"
         readonly property bool showLabel: isSelected || isLabeled
         readonly property bool isMpris: sourceEntry?.kind === "mpris" && !!sourceEntry?.player
-        readonly property bool isPlaying: isMpris && sourceEntry.player.playbackState === MprisPlaybackState.Playing
-        readonly property bool isMuted: !isMpris && (!sourceEntry?.stream || AudioService.isSilent(sourceEntry.stream))
-        readonly property bool isLive: isMpris ? isPlaying : !isMuted
+        readonly property var status: root.entryStatus(sourceEntry)
+        readonly property bool isLive: status.live
+        readonly property bool cavaActive: status.cavaActive
         readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener !== overflowSeg
         readonly property string labelText: sourceEntry?.chipLabel ?? root.player.presentation?.identity ?? ""
         readonly property real slotWidthCap: slotInfo?.targetWidth ?? (isSelected ? root.maxActiveSegmentWidth : root.fullSegmentWidth)
@@ -687,28 +719,29 @@ Item {
             if (isSelected)
                 return Math.max(0, slotWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS * 3 - vizSize - Theme.iconSizeSmall);
             if (isLabeled)
-                return Math.max(0, slotWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS);
+                return Math.max(0, slotWidthCap - padH * 2 - compactContentWidth - Theme.spacingXS * 2 - vizSize);
             return 0;
         }
         readonly property real revealedLabelWidth: Math.min(Math.ceil(labelMetrics.advanceWidth), maxLabelWidth)
         readonly property real labelExtraWidth: revealedLabelWidth > 0 ? (Theme.spacingXS + revealedLabelWidth) : 0
-        readonly property real controlsExtraWidth: Theme.spacingXS * 2 + vizSize + Theme.iconSizeSmall
+        readonly property real vizExtraWidth: Theme.spacingXS + vizSize
+        readonly property real chevronExtraWidth: Theme.spacingXS + Theme.iconSizeSmall
         readonly property string sourceKey: sourceEntry?.key ?? ""
-        readonly property string hoverTooltipText: root.sourceStatusText(sourceEntry, isSelected)
+        readonly property string hoverTooltipText: root.sourceStatusText(sourceEntry, isSelected, status)
         readonly property real targetWidth: {
             if (isHidden)
                 return 0;
             if (isSelected)
-                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + controlsExtraWidth + padH * 2));
+                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + vizExtraWidth + chevronExtraWidth + padH * 2));
             if (isLabeled)
-                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + padH * 2));
+                return Math.min(slotWidthCap, Math.round(compactContentWidth + labelExtraWidth + vizExtraWidth + padH * 2));
             return slotInfo?.targetWidth ?? root.fullSegmentWidth;
         }
         readonly property real rawWidth: Math.max(0, Math.round(widthSpring.value))
         readonly property bool springRunning: widthSpring.running
 
         property real labelReveal: showLabel ? 1 : 0
-        property real controlsReveal: isSelected ? 1 : 0
+        property real chevronReveal: isSelected ? 1 : 0
 
         onTargetWidthChanged: widthSpring.retarget(targetWidth)
         onIsHiddenChanged: {
@@ -739,7 +772,7 @@ Item {
             }
         }
 
-        Behavior on controlsReveal {
+        Behavior on chevronReveal {
             enabled: root.animationsActive
             DCommon.DAnim {
                 duration: Theme.expressiveDurations.expressiveEffects
@@ -794,7 +827,7 @@ Item {
             anchors.centerIn: parent
             visible: !seg.isHidden
             clip: true
-            implicitWidth: Math.min(Math.max(0, seg.width - seg.padH * 2), Math.round(seg.compactContentWidth + seg.labelExtraWidth * seg.labelReveal + seg.controlsExtraWidth * seg.controlsReveal))
+            implicitWidth: Math.min(Math.max(0, seg.width - seg.padH * 2), segRow.implicitWidth)
             implicitHeight: segRow.implicitHeight
 
             Row {
@@ -816,7 +849,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     appId: seg.sourceEntry?.appId ?? ""
                     iconSize: Theme.iconSizeSmall
-                    fallbackIconName: seg.isMpris ? "music_note" : "volume_up"
+                    fallbackIconName: seg.status.appFallbackIcon
                     fallbackIconColor: seg.contentColor
 
                     Behavior on fallbackIconColor {
@@ -868,7 +901,7 @@ Item {
 
                 Item {
                     visible: vizSlot.visible
-                    width: Math.round(Theme.spacingXS * seg.controlsReveal)
+                    width: Math.round(Theme.spacingXS * seg.labelReveal)
                     height: Theme.outlineWidth
                 }
 
@@ -876,8 +909,8 @@ Item {
                     id: vizSlot
 
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: seg.isSelected || seg.controlsReveal > 0
-                    width: Math.round(seg.vizSize * seg.controlsReveal)
+                    visible: seg.showLabel || seg.labelReveal > 0
+                    width: Math.round(seg.vizSize * seg.labelReveal)
                     height: seg.vizSize
                     clip: true
 
@@ -886,9 +919,9 @@ Item {
                         width: seg.vizSize
                         height: seg.vizSize
                         maxBarHeight: Math.max(minBarHeight, height - Theme.spacingXXS)
-                        isPlaying: seg.isSelected && !seg.isHidden && seg.isPlaying && root.playerLive && !Theme.reduceMotion
-                        idleIconName: root.centerStatusIcon(seg.sourceEntry)
-                        opacity: seg.controlsReveal
+                        isPlaying: seg.isSelected && !seg.isHidden && seg.cavaActive && root.playerLive && !Theme.reduceMotion
+                        idleIconName: seg.status.icon
+                        opacity: seg.labelReveal
                         barColor: seg.contentColor
 
                         Behavior on barColor {
@@ -903,7 +936,7 @@ Item {
 
                 Item {
                     visible: chevronSlot.visible
-                    width: Math.round(Theme.spacingXS * seg.controlsReveal)
+                    width: Math.round(Theme.spacingXS * seg.chevronReveal)
                     height: Theme.outlineWidth
                 }
 
@@ -911,8 +944,8 @@ Item {
                     id: chevronSlot
 
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: seg.isSelected || seg.controlsReveal > 0
-                    width: Math.round(Theme.iconSizeSmall * seg.controlsReveal)
+                    visible: seg.isSelected || seg.chevronReveal > 0
+                    width: Math.round(Theme.iconSizeSmall * seg.chevronReveal)
                     height: Theme.iconSizeSmall
                     clip: true
 
@@ -920,7 +953,7 @@ Item {
                         anchors.centerIn: parent
                         name: seg.sheetOpen ? "expand_less" : "expand_more"
                         size: Theme.iconSizeSmall
-                        opacity: seg.controlsReveal
+                        opacity: seg.chevronReveal
                         color: seg.contentColor
 
                         Behavior on color {
@@ -936,7 +969,7 @@ Item {
         }
 
         Rectangle {
-            readonly property real dotOpacity: seg.isLive ? Math.max(0, 1 - seg.controlsReveal) : 0
+            readonly property real dotOpacity: seg.isLive ? Math.max(0, 1 - seg.labelReveal) : 0
 
             visible: !seg.isHidden && dotOpacity > 0 && seg.width >= Theme.iconSizeSmall
             opacity: dotOpacity
