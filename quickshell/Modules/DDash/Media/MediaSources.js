@@ -517,10 +517,10 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     const overflowW = Math.max(1, Math.floor(Number(m.overflowWidth) || 36));
     const minActiveW = Math.max(fullW, Math.floor(Number(m.minActiveWidth) || 112));
     const comfortActiveW = Math.max(minActiveW, Math.floor(Number(m.comfortActiveWidth) || 140));
-    const minLabeledW = Math.max(fullW * 2, Math.floor(Number(m.minLabeledWidth) || Math.round(minActiveW * 0.72)));
-    const maxLabeledW = Math.max(minLabeledW, Math.floor(Number(m.maxLabeledWidth) || comfortActiveW));
     const w = Math.max(0, Math.floor(Number(railWidth) || 0));
     const maxActiveW = Math.max(minActiveW, Math.floor(Number(m.maxActiveWidth) || minActiveW));
+    const minLabeledW = Math.max(fullW * 2, Math.floor(Number(m.minLabeledWidth) || Math.round(minActiveW * 0.72)));
+    const maxLabeledW = Math.max(minLabeledW, Math.floor(Number(m.maxLabeledWidth) || maxActiveW));
 
     if (n <= 0) {
         return {
@@ -580,13 +580,16 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
         };
     }
 
-    const siblingCost = (n - 1) * (fullW + gap);
-    const availForActive = w - siblingCost;
+    const totalGaps = (n - 1) * gap;
+    const usable = w - totalGaps;
+    const availForActive = usable - (n - 1) * fullW;
+    const activeLabeledFloor = Math.max(minActiveW, minLabeledW);
     const fitActiveFloor = n <= 4 ? minActiveW : Math.min(maxActiveW, comfortActiveW);
     if (availForActive >= fitActiveFloor) {
-        const actCap = Math.min(maxActiveW, availForActive);
-        const perSibling = Math.floor((w - actCap - (n - 1) * gap) / (n - 1));
-        const promoteLabeled = perSibling >= minLabeledW && actCap >= minLabeledW;
+        const promoteLabeled = usable >= activeLabeledFloor + (n - 1) * minLabeledW && maxActiveW >= minLabeledW;
+        const equalShare = Math.floor(usable / n);
+        const actCap = promoteLabeled ? Math.min(maxActiveW, Math.max(activeLabeledFloor, equalShare)) : Math.min(maxActiveW, availForActive);
+        const perSibling = promoteLabeled ? Math.floor((usable - actCap) / (n - 1)) : fullW;
         const labeledCap = promoteLabeled ? Math.min(actCap, maxLabeledW, perSibling) : fullW;
         const siblingTier = promoteLabeled ? "labeled" : "full";
         const allSlots = new Array(n);

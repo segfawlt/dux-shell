@@ -43,7 +43,7 @@ Item {
     readonly property real minActiveSegmentWidth: Theme.buttonHeightM * 2
     readonly property real comfortActiveSegmentWidth: minActiveSegmentWidth + Theme.spacingM * 2 + Theme.spacingXS
     readonly property real minLabeledSegmentWidth: Theme.buttonHeightS * 2
-    readonly property real maxLabeledSegmentWidth: comfortActiveSegmentWidth
+    readonly property real maxLabeledSegmentWidth: maxActiveSegmentWidth
     readonly property real maxActiveSegmentWidth: Math.max(comfortActiveSegmentWidth, Math.round(width * DashMetrics.mediaSourceActiveWidthRatio))
     readonly property real liveDotSize: Theme.spacingXS + Theme.spacingXXS
     readonly property real liveDotOverlap: Theme.spacingXS
@@ -712,7 +712,7 @@ Item {
         readonly property bool sheetOpen: root.player.panel === panelId && root.player.panelOpener !== overflowSeg
         readonly property string labelText: sourceEntry?.chipLabel ?? root.player.presentation?.identity ?? ""
         readonly property real slotWidthCap: slotInfo?.targetWidth ?? (isSelected ? root.maxActiveSegmentWidth : root.fullSegmentWidth)
-        readonly property real padH: isSelected ? Theme.spacingM : Theme.spacingS
+        readonly property real padH: showLabel ? Theme.spacingM : Theme.spacingS
         readonly property real compactContentWidth: root.compactContentWidth
         readonly property real vizSize: Theme.iconSizeSmall - Theme.spacingXXS
         readonly property real maxLabelWidth: {
@@ -827,7 +827,7 @@ Item {
             anchors.centerIn: parent
             visible: !seg.isHidden
             clip: true
-            implicitWidth: Math.min(Math.max(0, seg.width - seg.padH * 2), segRow.implicitWidth)
+            implicitWidth: Math.min(Math.max(Math.min(seg.width, seg.compactContentWidth), seg.width - seg.padH * 2), segRow.implicitWidth)
             implicitHeight: segRow.implicitHeight
 
             Row {
@@ -835,7 +835,7 @@ Item {
 
                 anchors.left: parent.left
                 spacing: 0
-                opacity: (seg.isSelected || seg.isLive) ? 1 : DashMetrics.mutedAlpha
+                opacity: (seg.showLabel || seg.isLive) ? 1 : DashMetrics.mutedAlpha
 
                 Behavior on opacity {
                     enabled: root.animationsActive

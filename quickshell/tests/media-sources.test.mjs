@@ -694,14 +694,70 @@ test("layoutSourceStrip promotes unfocused pills to labeled tier when spare widt
     const bento3 = MediaSources.layoutSourceStrip(3, 1, 350, stripMetricsFor(350), 0);
     assert.equal(bento3.showOverflow, false);
     assert.deepEqual(Array.from(bento3.slots, s => s.tier), ["labeled", "active", "labeled"]);
-    assert.equal(bento3.slots[0].targetWidth, 92);
-    assert.equal(bento3.slots[2].targetWidth, 92);
+    assert.equal(bento3.slots[0].targetWidth, 115);
+    assert.equal(bento3.slots[1].targetWidth, 115);
+    assert.equal(bento3.slots[2].targetWidth, 115);
     assert.ok(bento3.totalMaxWidth <= 350);
 
     const bento4 = MediaSources.layoutSourceStrip(4, 1, 350, stripMetricsFor(350), 0);
     assert.equal(bento4.showOverflow, false);
     assert.deepEqual(Array.from(bento4.slots, s => s.tier), ["full", "active", "full", "full"]);
     assert.equal(bento4.slots[0].targetWidth, 32);
+
+    const narrow2 = MediaSources.layoutSourceStrip(2, 0, 210, {
+        gap: 2,
+        fullWidth: 32,
+        overflowWidth: 36,
+        minActiveWidth: 112,
+        comfortActiveWidth: 140,
+        minLabeledWidth: 80,
+        maxLabeledWidth: 140,
+        maxActiveWidth: 140
+    }, 0);
+    assert.equal(narrow2.showOverflow, false);
+    assert.deepEqual(Array.from(narrow2.slots, s => s.tier), ["active", "labeled"]);
+    assert.equal(narrow2.slots[0].targetWidth, 112);
+    assert.equal(narrow2.slots[1].targetWidth, 96);
+    assert.ok(narrow2.totalMaxWidth <= 210);
+
+    const bento4Wide = MediaSources.layoutSourceStrip(4, 1, 385, {
+        gap: 2,
+        fullWidth: 32,
+        overflowWidth: 36,
+        minActiveWidth: 112,
+        comfortActiveWidth: 140,
+        minLabeledWidth: 80,
+        maxLabeledWidth: 177,
+        maxActiveWidth: 177
+    }, 0);
+    assert.equal(bento4Wide.showOverflow, false);
+    assert.deepEqual(Array.from(bento4Wide.slots, s => s.tier), ["labeled", "active", "labeled", "labeled"]);
+    assert.equal(bento4Wide.slots[1].targetWidth, 112);
+    assert.equal(bento4Wide.slots[0].targetWidth, 89);
+    assert.equal(bento4Wide.slots[2].targetWidth, 89);
+    assert.equal(bento4Wide.slots[3].targetWidth, 89);
+    assert.ok(bento4Wide.totalMaxWidth <= 385);
+
+    const wide2 = MediaSources.layoutSourceStrip(2, 0, 654, stripMetricsFor(654), 0);
+    assert.equal(wide2.showOverflow, false);
+    assert.deepEqual(Array.from(wide2.slots, s => s.tier), ["active", "labeled"]);
+    assert.equal(wide2.slots[0].targetWidth, 301);
+    assert.equal(wide2.slots[1].targetWidth, 301);
+    assert.ok(wide2.totalMaxWidth <= 654);
+
+    const custom2 = MediaSources.layoutSourceStrip(2, 0, 182, {
+        gap: 2,
+        fullWidth: 32,
+        overflowWidth: 36,
+        minActiveWidth: 70,
+        minLabeledWidth: 90,
+        maxActiveWidth: 120
+    }, 0);
+    assert.equal(custom2.showOverflow, false);
+    assert.deepEqual(Array.from(custom2.slots, s => s.tier), ["active", "labeled"]);
+    assert.ok(custom2.slots[0].targetWidth >= 90);
+    assert.ok(custom2.slots[1].targetWidth >= 90);
+    assert.ok(custom2.totalMaxWidth <= 182);
 });
 
 test("layoutSourceStrip pins active source in visible window and emits 36px overflow button on wide overflow", () => {

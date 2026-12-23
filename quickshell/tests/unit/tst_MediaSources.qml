@@ -78,6 +78,86 @@ TestCase {
         compare(fitTwo.slots[1].tier, "labeled");
         compare(fitTwo.slots[1].targetWidth, 112);
 
+        const bentoThree = MediaSources.layoutSourceStrip(3, 1, 350, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 112,
+            comfortActiveWidth: 140,
+            maxActiveWidth: 161
+        }, 0);
+        compare(bentoThree.showOverflow, false);
+        compare(bentoThree.slots[0].tier, "labeled");
+        compare(bentoThree.slots[1].tier, "active");
+        compare(bentoThree.slots[2].tier, "labeled");
+        compare(bentoThree.slots[0].targetWidth, 115);
+        compare(bentoThree.slots[1].targetWidth, 115);
+        compare(bentoThree.slots[2].targetWidth, 115);
+        verify(bentoThree.totalMaxWidth <= 350);
+
+        const narrowTwo = MediaSources.layoutSourceStrip(2, 0, 210, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 112,
+            comfortActiveWidth: 140,
+            minLabeledWidth: 80,
+            maxLabeledWidth: 140,
+            maxActiveWidth: 140
+        }, 0);
+        compare(narrowTwo.showOverflow, false);
+        compare(narrowTwo.slots[0].targetWidth, 112);
+        compare(narrowTwo.slots[1].tier, "labeled");
+        compare(narrowTwo.slots[1].targetWidth, 96);
+        verify(narrowTwo.totalMaxWidth <= 210);
+
+        const bentoFourWide = MediaSources.layoutSourceStrip(4, 1, 385, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 112,
+            comfortActiveWidth: 140,
+            minLabeledWidth: 80,
+            maxLabeledWidth: 177,
+            maxActiveWidth: 177
+        }, 0);
+        compare(bentoFourWide.showOverflow, false);
+        compare(bentoFourWide.slots[1].targetWidth, 112);
+        compare(bentoFourWide.slots[0].tier, "labeled");
+        compare(bentoFourWide.slots[0].targetWidth, 89);
+        compare(bentoFourWide.slots[2].tier, "labeled");
+        compare(bentoFourWide.slots[2].targetWidth, 89);
+        compare(bentoFourWide.slots[3].tier, "labeled");
+        compare(bentoFourWide.slots[3].targetWidth, 89);
+        verify(bentoFourWide.totalMaxWidth <= 385);
+
+        const wideTwo = MediaSources.layoutSourceStrip(2, 0, 654, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 112,
+            comfortActiveWidth: 140,
+            maxActiveWidth: 301
+        }, 0);
+        compare(wideTwo.showOverflow, false);
+        compare(wideTwo.slots[0].targetWidth, 301);
+        compare(wideTwo.slots[1].tier, "labeled");
+        compare(wideTwo.slots[1].targetWidth, 301);
+
+        const customTwo = MediaSources.layoutSourceStrip(2, 0, 182, {
+            gap: 2,
+            fullWidth: 32,
+            overflowWidth: 36,
+            minActiveWidth: 70,
+            minLabeledWidth: 90,
+            maxActiveWidth: 120
+        }, 0);
+        compare(customTwo.showOverflow, false);
+        compare(customTwo.slots[1].tier, "labeled");
+        verify(customTwo.slots[0].targetWidth >= 90);
+        verify(customTwo.slots[1].targetWidth >= 90);
+        verify(customTwo.totalMaxWidth <= 182);
+
         const fitSix = MediaSources.layoutSourceStrip(6, 1, 350, metrics, 0);
         compare(fitSix.showOverflow, false);
         compare(fitSix.hiddenCount, 0);
