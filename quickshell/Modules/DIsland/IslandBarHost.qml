@@ -267,18 +267,44 @@ Item {
         return false;
     }
 
+    readonly property bool builtinActivitiesActive: activitySession.enabled
+    readonly property bool builtinRecordingWanted: root.builtinActivitiesActive && root.setting("islandRecordingWing") !== false
+    readonly property bool builtinUsbWanted: root.builtinActivitiesActive && root.setting("islandUsbPopup") !== false
+
+    function syncBuiltinFeatures() {
+        if (!root.registeredKey)
+            return;
+        if (!root.builtinActivitiesActive)
+            IslandBuiltinService.clearHostFeatures(root.registeredKey);
+        else
+            IslandBuiltinService.setHostFeatures(root.registeredKey, root.builtinRecordingWanted, root.builtinUsbWanted);
+    }
+
+    onBuiltinActivitiesActiveChanged: syncBuiltinFeatures()
+    onBuiltinRecordingWantedChanged: syncBuiltinFeatures()
+    onBuiltinUsbWantedChanged: syncBuiltinFeatures()
+
     function syncRegistration() {
         if (root.registeredKey === root.registryKey)
             return;
-        if (root.registeredKey)
+        if (root.registeredKey) {
+            IslandBuiltinService.clearHostFeatures(root.registeredKey);
             IslandHostRegistry.unregister(root.registeredKey, root);
+        }
         root.registeredKey = root.registryKey;
         IslandHostRegistry.register(root.registeredKey, root);
+        root.syncBuiltinFeatures();
     }
 
     onRegistryKeyChanged: syncRegistration()
-    Component.onCompleted: syncRegistration()
-    Component.onDestruction: IslandHostRegistry.unregister(root.registeredKey, root)
+    Component.onCompleted: {
+        syncRegistration();
+        syncBuiltinFeatures();
+    }
+    Component.onDestruction: {
+        IslandBuiltinService.clearHostFeatures(root.registeredKey);
+        IslandHostRegistry.unregister(root.registeredKey, root);
+    }
 
     function sameEdgeSlots() {
         const stored = ConnectedModeState.surfaceDescriptors[root.screenName] ?? {};
@@ -457,6 +483,14 @@ Item {
         mediaControls: root.setting("islandMediaControls")
         mediaLyrics: root.setting("islandMediaLyrics")
         mediaScrollLyrics: root.setting("islandMediaScrollLyrics")
+        homeMediaDisplay: root.setting("islandHomeMediaDisplay") === "icon" ? "icon" : "nowPlaying"
+        mediaArtworkShape: root.setting("islandMediaArtworkShape") || "rounded"
+        mediaVisualizerMode: root.setting("islandMediaVisualizerMode") || "always"
+        mediaTitleMode: root.setting("islandMediaTitleMode") || "always"
+        mediaTitleDuration: Math.max(500, Math.min(15000, Number(root.setting("islandMediaTitleDuration")) || 2400))
+        mediaTitleMaxWidth: Math.max(0, Math.min(480, Number(root.setting("islandMediaTitleMaxWidth")) || 0))
+        mediaScrollMode: root.setting("islandMediaScrollMode") || "volume"
+        mediaAccent: root.setting("islandMediaAccent") === true
         dashTabs: root.setting("islandDashTabs")
         dashDefaultTab: root.setting("islandDashDefaultTab")
         // Home and media share the dot face; see mediaFaceToggleAvailable.
@@ -504,6 +538,15 @@ Item {
         controller: controller
         enabled: SettingsData.islandSystemOsdHost(root.screen)?.id === root.barId
         chargingPulseEnabled: root.setting("islandChargingPulse")
+        mediaTrackPulseEnabled: root.setting("islandMediaTrackPulse") !== false
+        bluetoothPulseEnabled: root.setting("islandBluetoothPulse") !== false
+        lowBatteryPulseEnabled: root.setting("islandLowBatteryPulse") !== false
+        privacyPulseEnabled: root.setting("islandPrivacyPulse") !== false
+    }
+
+    Ref {
+        service: IslandBuiltinService
+        active: activitySession.enabled
     }
 
     IslandActivitySession {

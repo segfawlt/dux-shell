@@ -56,6 +56,66 @@ SettingsCard {
     }
 
     SettingsToggleRow {
+        settingKey: root.keyPrefix + "MediaTrackPulse"
+        tags: ["island", "media", "track", "song", "change", "playback", "pulse", "osd"]
+        text: I18n.tr("Media playback")
+        description: I18n.tr("Show track changes briefly in the island", "island settings: media track change pulse toggle description")
+        visible: root.store.setting("islandSystemOsd")
+        checked: root.store.setting("islandMediaTrackPulse")
+        onToggled: checked => root.store.apply("islandMediaTrackPulse", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "BluetoothPulse"
+        tags: ["island", "bluetooth", "audio", "headphones", "battery", "connected", "pulse"]
+        text: I18n.tr("Bluetooth")
+        description: I18n.tr("Show connected audio devices and battery level briefly", "island settings: bluetooth audio connect pulse toggle description")
+        visible: root.store.setting("islandSystemOsd") && BluetoothService.available
+        checked: root.store.setting("islandBluetoothPulse")
+        onToggled: checked => root.store.apply("islandBluetoothPulse", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "LowBatteryPulse"
+        tags: ["island", "battery", "low", "power", "warning", "pulse"]
+        text: I18n.tr("Low Battery")
+        description: I18n.tr("Warn in the island when battery runs low while discharging", "island settings: low battery pulse toggle description")
+        visible: root.store.setting("islandSystemOsd") && BatteryService.batteryAvailable
+        checked: root.store.setting("islandLowBatteryPulse")
+        onToggled: checked => root.store.apply("islandLowBatteryPulse", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "PrivacyPulse"
+        tags: ["island", "privacy", "microphone", "camera", "active", "pulse"]
+        text: I18n.tr("Privacy")
+        description: I18n.tr("Announce briefly when microphone or camera becomes active", "island settings: privacy activation pulse toggle description")
+        visible: root.store.setting("islandSystemOsd")
+        checked: root.store.setting("islandPrivacyPulse")
+        onToggled: checked => root.store.apply("islandPrivacyPulse", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "UsbPopup"
+        tags: ["island", "usb", "drive", "storage", "mount", "eject", "devices"]
+        text: I18n.tr("Devices")
+        description: I18n.tr("Show newly mounted removable drives with open and disconnect actions", "island settings: removable usb drive popup toggle description")
+        visible: root.store.setting("islandActivitiesEnabled")
+        checked: root.store.setting("islandUsbPopup")
+        onToggled: checked => root.store.apply("islandUsbPopup", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "RecordingWing"
+        tags: ["island", "screen", "sharing", "recording", "capture", "cast"]
+        text: I18n.tr("Screen sharing")
+        description: I18n.tr("Keep an elapsed timer inside the island edge during screen capture", "island settings: screen recording wing toggle description")
+        visible: root.store.setting("islandActivitiesEnabled")
+        checked: root.store.setting("islandRecordingWing")
+        onToggled: checked => root.store.apply("islandRecordingWing", checked)
+    }
+
+    SettingsToggleRow {
         settingKey: root.keyPrefix + "NotificationExpand"
         tags: ["island", "notifications", "expand", "arrival", "size"]
         text: I18n.tr("Expand by default", "island settings: expanded notification toggle")

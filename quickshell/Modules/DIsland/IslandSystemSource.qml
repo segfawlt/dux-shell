@@ -4,6 +4,7 @@ import QtQuick
 import qs.Common
 import qs.Services
 import qs.Modules.OSD
+import "../../Common/IslandGoodies.js" as Goodies
 
 QtObject {
     id: root
@@ -11,7 +12,7 @@ QtObject {
     required property IslandController controller
 
     readonly property MediaPlaybackWatcher mediaPlayback: MediaPlaybackWatcher {
-        active: root.enabled && SettingsData.osdMediaPlaybackEnabled
+        active: root.enabled && (root.mediaTrackPulseEnabled || SettingsData.osdMediaPlaybackEnabled)
         vertical: root.controller.isVertical
         artDecodeSize: Math.max(1, Math.ceil(root.controller.mediaCompactMaxLength * (root.controller.screen?.devicePixelRatio ?? 1)))
         // The media face already shows the track, so a pulse over it would only repeat it.
@@ -25,6 +26,10 @@ QtObject {
     // Off: system levels and state changes keep their OSDs and only the face's own controls open this activity.
     property bool enabled: true
     property bool chargingPulseEnabled: true
+    property bool mediaTrackPulseEnabled: true
+    property bool bluetoothPulseEnabled: true
+    property bool lowBatteryPulseEnabled: true
+    property bool privacyPulseEnabled: true
     readonly property bool airplaneMode: DMSService.airplaneMode
     property bool _airplaneModeInitialized: false
 
@@ -102,6 +107,12 @@ QtObject {
             return I18n.tr("Do not disturb");
         case "charging":
             return BatteryService.isPluggedIn ? I18n.tr("Plugged in", "island system face: power connected title") : I18n.tr("Discharging", "island system face: power disconnected title");
+        case "bluetooth":
+            return root._bluetoothDeviceName || I18n.tr("Bluetooth", "island system face: bluetooth fallback title");
+        case "lowbattery":
+            return I18n.tr("Low Battery", "island system face: low battery warning title");
+        case "privacy":
+            return root._privacyKind === "camera" ? I18n.tr("Camera", "island system face: camera active title") : I18n.tr("Microphone", "island system face: microphone active title");
         case "breakreminder":
             return breakLabel(breakRemaining);
         }
@@ -130,7 +141,12 @@ QtObject {
         case "dnd":
             return SessionData.doNotDisturb ? I18n.tr("On") : I18n.tr("Off");
         case "charging":
+        case "lowbattery":
             return root.chargingValue();
+        case "bluetooth":
+            return Goodies.formatBluetoothDisplay(I18n.tr("Connected", "island system face: bluetooth connected state"), I18n.tr("Disconnected", "island system face: bluetooth disconnected state"), root._bluetoothConnected, root._bluetoothBatteryPct);
+        case "privacy":
+            return I18n.tr("Active", "island system face: privacy sensor active value");
         }
         return muted ? I18n.tr("Muted", "island system face: muted value label") : Math.round(value) + unit;
     }
@@ -165,7 +181,12 @@ QtObject {
         case "dnd":
             return SessionData.doNotDisturb ? "notifications_off" : "notifications";
         case "charging":
+        case "lowbattery":
             return BatteryService.getBatteryIcon();
+        case "bluetooth":
+            return root._bluetoothConnected ? "headphones" : "bluetooth";
+        case "privacy":
+            return root._privacyKind === "camera" ? "camera_video" : "mic";
         case "breakreminder":
             return BreakReminderService.kind === "long" ? "spa" : "self_improvement";
         }
@@ -175,10 +196,14 @@ QtObject {
     readonly property string controlCenterSection: {
         switch (kind) {
         case "mic":
+        case "privacy":
             return "audioInput";
         case "powerprofile":
         case "charging":
+        case "lowbattery":
             return "battery";
+        case "bluetooth":
+            return "bluetooth";
         case "idleinhibitor":
             return "idleInhibitor";
         case "dnd":
@@ -521,10 +546,110 @@ QtObject {
         }
     }
 
+    property var _seenBluetoothDevices: null
+    property string _bluetoothDeviceName: ""
+    property bool _bluetoothConnected: false
+    property int _bluetoothBatteryPct: -1
+    readonly property string watchedBluetoothAudio: {
+        if (!root.enabled || !root.bluetoothPulseEnabled || !BluetoothService.available || !BluetoothService.devices)
+            return "";
+        const list = BluetoothService.devices.values || [];
+        const snap = [];
+        for (let i = 0; i < list.length; i++) {
+            const dev = list[i];
+            if (!dev)
+                continue;
+            snap.push({
+                address: dev.address || "",
+                name: dev.name || "",
+                alias: dev.alias || "",
+                connected: Boolean(dev.connected),
+                isAudio: BluetoothService.isAudioDevice(dev),
+                batteryAvailable: Boolean(dev.batteryAvailable),
+                battery: Number(dev.battery) || 0
+            });
+        }
+        return JSON.stringify(snap);
+    }
+
+    onWatchedBluetoothAudioChanged: {
+        if (!root.watchedBluetoothAudio) {
+            root._seenBluetoothDevices = null;
+            return;
+        }
+        let parsed = [];
+        try {
+            parsed = JSON.parse(root.watchedBluetoothAudio);
+        } catch (_err) {
+            return;
+        }
+        const diff = Goodies.diffBluetoothAudioDevices(root._seenBluetoothDevices, parsed);
+        root._seenBluetoothDevices = diff.nextMap;
+        if (diff.event) {
+            root._bluetoothDeviceName = diff.event.name;
+            root._bluetoothConnected = diff.event.connected;
+            root._bluetoothBatteryPct = diff.event.batteryPct;
+            root.show("bluetooth");
+        }
+    }
+
+    property bool _lowBatteryInitialized: false
+    property bool _wasLowDischarging: false
+    readonly property bool watchedLowBattery: root.enabled && root.lowBatteryPulseEnabled && BatteryService.batteryAvailable && BatteryService.isLowBattery && !BatteryService.isCharging
+
+    onWatchedLowBatteryChanged: {
+        if (!root._lowBatteryInitialized) {
+            root._wasLowDischarging = root.watchedLowBattery;
+            return;
+        }
+        const check = Goodies.shouldPulseLowBattery(root._wasLowDischarging, root.enabled && root.lowBatteryPulseEnabled && BatteryService.batteryAvailable, BatteryService.isLowBattery, BatteryService.isCharging);
+        root._wasLowDischarging = check.active;
+        if (check.pulse)
+            root.show("lowbattery");
+    }
+
+    property Ref privacyRef: Ref {
+        service: PrivacyService
+        active: root.enabled && root.privacyPulseEnabled
+    }
+    property var _seenPrivacyState: null
+    property string _privacyKind: "mic"
+    readonly property string watchedPrivacyState: root.enabled && root.privacyPulseEnabled ? (PrivacyService.microphoneActive ? "1" : "0") + ":" + (PrivacyService.cameraActive ? "1" : "0") : ""
+
+    onWatchedPrivacyStateChanged: {
+        if (!root.watchedPrivacyState) {
+            root._seenPrivacyState = null;
+            return;
+        }
+        const diff = Goodies.diffPrivacyActivation(root._seenPrivacyState, {
+            mic: PrivacyService.microphoneActive,
+            camera: PrivacyService.cameraActive
+        });
+        root._seenPrivacyState = diff.nextState;
+        if (diff.activated) {
+            root._privacyKind = diff.activated;
+            root.show("privacy");
+        }
+    }
+
     Component.onCompleted: {
         _airplaneModeInitialized = true;
+        _lowBatteryInitialized = true;
+        _wasLowDischarging = watchedLowBattery;
         _seenLayout = watchedLayout;
         _seenInputMethod = watchedInputMethod;
+        if (watchedBluetoothAudio && _seenBluetoothDevices === null) {
+            try {
+                _seenBluetoothDevices = Goodies.diffBluetoothAudioDevices(null, JSON.parse(watchedBluetoothAudio)).nextMap;
+            } catch (_err) {
+                _seenBluetoothDevices = null;
+            }
+        }
+        if (watchedPrivacyState && _seenPrivacyState === null)
+            _seenPrivacyState = Goodies.diffPrivacyActivation(null, {
+                mic: PrivacyService.microphoneActive,
+                camera: PrivacyService.cameraActive
+            }).nextState;
         syncLayoutRef(consumesLayout);
         syncInputMethodRef(consumesInputMethod);
     }

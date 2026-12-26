@@ -605,8 +605,14 @@ Item {
                         return SettingsData.widgetOption("workspaceSwitcher", entry, "reverseScrolling") ? I18n.tr("Switches workspaces (reversed)", "bar widget scroll action summary") : I18n.tr("Switches workspaces", "bar widget scroll action summary");
                     case "runningApps":
                         return I18n.tr("Cycles open windows", "bar widget scroll action summary");
-                    case "music":
-                        return SettingsData.widgetOption("music", entry, "audioScrollMode") === "song" ? I18n.tr("Changes song", "bar widget scroll action summary") : I18n.tr("Changes player volume", "bar widget scroll action summary");
+                    case "music": {
+                        const mode = SettingsData.widgetOption("music", entry, "audioScrollMode");
+                        if (mode === "song")
+                            return I18n.tr("Changes song", "bar widget scroll action summary");
+                        if (mode === "seek")
+                            return I18n.tr("Seeks playback", "bar widget scroll action summary");
+                        return I18n.tr("Changes player volume", "bar widget scroll action summary");
+                    }
                     case "battery":
                         return I18n.tr("Changes display brightness", "bar widget scroll action summary");
                     case "controlCenterButton":
@@ -683,8 +689,6 @@ Item {
                             const widgetType = entry.widgetId ?? entry.id ?? "";
                             const spec = scrollCard.scrollableWidgetSpecs[widgetType];
                             if (!spec || !spec.visible)
-                                continue;
-                            if (widgetType === "music" && SettingsData.widgetOption("music", entry, "mediaStyle") === "activity")
                                 continue;
                             countByType[widgetType] = (countByType[widgetType] || 0) + 1;
                             const secKey = widgetType + ":" + sectionId;

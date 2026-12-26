@@ -17,6 +17,8 @@ Item {
 
     required property var controller
     required property var systemModel
+    required property var mediaModel
+    readonly property bool inlineNowPlaying: root.controller.homeMediaDisplay !== "icon"
     property color foreground: Theme.surfaceText
     readonly property color mediumForeground: Theme.withAlpha(root.foreground, Theme.surfaceTextMedium.a)
     readonly property color secondaryForeground: Theme.withAlpha(root.foreground, Theme.surfaceTextSecondary.a)
@@ -216,6 +218,8 @@ Item {
 
     function groupShown(id) {
         switch (id) {
+        case "media":
+            return !root.inlineNowPlaying || root.controller.mediaAvailable;
         case "weather":
             return root.controller.homeWeatherEnabled && WeatherService.weather.available;
         case "notifications":
@@ -546,6 +550,11 @@ Item {
                 wheel.accepted = true;
                 return;
             }
+            if (group.isMedia) {
+                if (!root.controller.handleMediaWheel(wheel))
+                    wheel.accepted = false;
+                return;
+            }
             // A connected onWheel accepts by default; hand the rest to the bar's workspace scroll.
             if (!group.isVolume && !group.isBrightness) {
                 wheel.accepted = false;
@@ -580,7 +589,8 @@ Item {
         readonly property var pager: pagerLoader.item
         readonly property bool usesConnectivity: group.isStatus && root.controller.homeStatusContent === "connectivity"
         readonly property bool usesBattery: group.isStatus && !group.usesConnectivity && BatteryService.batteryAvailable
-        readonly property bool iconOnly: group.isMedia || (group.isStatus && !group.usesBattery && !group.usesConnectivity)
+        readonly property bool usesInlineMedia: group.isMedia && root.inlineNowPlaying && root.controller.mediaAvailable
+        readonly property bool iconOnly: (group.isMedia && !group.usesInlineMedia) || (group.isStatus && !group.usesBattery && !group.usesConnectivity)
         readonly property string levelDisplay: group.isVolume ? root.controller.homeVolumeDisplay : root.controller.homeBrightnessDisplay
         readonly property int levelPercent: group.isVolume ? root.volumePercent : root.brightnessPercent
         readonly property string levelReserve: group.isVolume ? String(AudioService.sinkMaxVolume) : "100"
@@ -643,16 +653,46 @@ Item {
                 }
             }
 
+            Loader {
+                id: inlineMediaLoader
+                active: group.usesInlineMedia
+                visible: active
+                onImplicitWidthChanged: {
+                    root.pushMeasuredLength();
+                    if (root.controller.notchGap > 0)
+                        root.cellRevision++;
+                }
+                onImplicitHeightChanged: root.pushMeasuredLength()
+                sourceComponent: MediaActivityFace {
+                    mediaModel: root.mediaModel
+                    dense: true
+                    isVertical: group.vertical
+                    artworkSize: root.iconSize + Theme.spacingXS
+                    artworkShape: root.controller.mediaArtworkShape
+                    visualizerMode: root.controller.mediaVisualizerMode
+                    titleMode: root.controller.mediaTitleMode
+                    titleDuration: root.controller.mediaTitleDuration
+                    titleMaxWidth: root.controller.mediaTitleMaxWidth
+                    enabled: root.enabled
+                    lyricsEnabled: root.controller.mediaLyrics && root.enabled
+                    scrollLyrics: root.controller.mediaScrollLyrics
+                    clockVisible: false
+                    controlsVisible: false
+                    foreground: root.foreground
+                    maxLength: Math.max(120, Math.min(root.controller.mediaCompactMaxLength * 0.65, (root.isVertical ? root.controller.dashboardAvailableHeight : root.controller.dashboardAvailableWidth) * 0.45))
+                }
+            }
+
             AudioVisualization {
                 width: root.iconSize + Theme.spacingXS
                 height: width
                 maxBarHeight: Math.max(3, height - 2)
                 idleIconName: "graphic_eq"
-                visible: group.isMedia && root.controller.mediaAvailable
+                visible: group.isMedia && !group.usesInlineMedia && root.controller.mediaAvailable
             }
 
             DIcon {
-                visible: group.isMedia && !root.controller.mediaAvailable
+                visible: group.isMedia && !group.usesInlineMedia && !root.controller.mediaAvailable
                 name: "search"
                 size: root.iconSize
                 color: root.mediumForeground

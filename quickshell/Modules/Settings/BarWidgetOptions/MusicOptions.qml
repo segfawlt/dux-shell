@@ -7,8 +7,8 @@ Column {
 
     property var page: null
 
-    readonly property var scrollModes: ["volume", "song", "nothing"]
-    readonly property var scrollLabels: [I18n.tr("Change Volume", "media scroll wheel option"), I18n.tr("Change Song", "media scroll wheel option"), I18n.tr("Nothing", "media scroll wheel option")]
+    readonly property var scrollModes: ["volume", "song", "seek", "nothing"]
+    readonly property var scrollLabels: [I18n.tr("Change Volume", "media scroll wheel option"), I18n.tr("Change Song", "media scroll wheel option"), I18n.tr("Seek", "media scroll wheel option"), I18n.tr("Nothing", "media scroll wheel option")]
     readonly property var styles: ["controls", "activity"]
     readonly property bool controls: root.page.value("mediaStyle") !== "activity"
 
@@ -52,7 +52,6 @@ Column {
         }
 
         SettingsToggleRow {
-            visible: root.controls
             text: I18n.tr("Lyrics", "Media player lyrics button")
             description: I18n.tr("Shows the line being sung instead of the title and artist while synced lyrics are available", "media widget lyrics toggle description")
             checked: root.page.value("mediaShowLyrics")
@@ -74,21 +73,20 @@ Column {
         }
 
         SettingsToggleRow {
-            visible: root.controls && root.page.value("mediaShowLyrics")
+            visible: root.page.value("mediaShowLyrics")
             text: I18n.tr("Scroll lyrics", "Media player option that moves a lyric line too wide for the pill instead of clipping it")
             checked: root.page.value("mediaScrollLyrics")
             onToggled: checked => root.page.set("mediaScrollLyrics", checked)
         }
 
         SettingsToggleRow {
-            visible: root.controls
             text: I18n.tr("Cover art", "media widget option showing the album cover in the pill")
             checked: root.page.value("mediaShowCoverArt")
             onToggled: checked => root.page.set("mediaShowCoverArt", checked)
         }
 
         SettingsButtonGroupRow {
-            visible: !root.controls
+            visible: !root.controls && root.page.value("mediaShowCoverArt")
             settingKey: "barWidgetMusicArtworkShape"
             tags: ["media", "music", "artwork", "album", "cover", "shape", "rounded", "circle", "square"]
             resetStore: root.page
@@ -166,7 +164,6 @@ Column {
         }
 
         SettingsDropdownRow {
-            visible: root.controls
             resetStore: root.page
             resetKeys: ["audioScrollMode"]
             text: I18n.tr("Scroll wheel")

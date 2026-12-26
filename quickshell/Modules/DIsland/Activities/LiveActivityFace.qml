@@ -21,6 +21,7 @@ Item {
     readonly property real animationIntensity: Math.max(0.1, Math.min(1, root.controller.liveIconAnimationIntensity / 100))
     property string animatedActivityKey: ""
     readonly property bool iconOnly: !expanded && (vertical || (stable ? activity?.stableCompact : activity?.compact) === "icon")
+    readonly property bool hasProgressRing: !root.expanded && Number.isFinite(root.activity?.progress) && root.activity.progress >= 0
     readonly property real measuredLength: customFace ? (customLoader.item?.implicitWidth || controller.mediaCompactMaxLength) : iconOnly ? controller.compactFaceThickness : controller.compactIconSize + Theme.spacingM * 2 + Theme.spacingS + Math.max(titleMetrics.width, controller.compactDense ? 0 : subtitleMetrics.width)
     readonly property real expandedWidth: customFace ? (customLoader.item?.implicitWidth || controller.mediaCompactMaxLength) : controller.mediaCompactMaxLength
     readonly property real expandedHeight: customFace ? (customLoader.item?.implicitHeight || controller.compactFaceThickness + Theme.spacingL * 2) : content.implicitHeight + Theme.spacingL * 2
@@ -137,9 +138,22 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.expanded ? Theme.iconSizeLarge : root.controller.compactIconSize
                 height: width
+                readonly property real innerIconExtent: root.hasProgressRing ? Math.max(10, Math.round(progressRing.innerSize - 2)) : (root.expanded ? Theme.iconSizeLarge : root.controller.compactIconSize)
+
+                DRingGauge {
+                    id: progressRing
+                    anchors.fill: parent
+                    visible: root.hasProgressRing
+                    value: root.hasProgressRing ? root.activity.progress : -1
+                    strokeWidth: Math.max(2, Math.round(Theme.spacingXXS * 0.75))
+                    ringColor: root.foreground
+                    trackColor: Theme.withAlpha(root.foreground, 0.22)
+                }
 
                 DCircularImage {
-                    anchors.fill: parent
+                    anchors.centerIn: parent
+                    width: parent.innerIconExtent
+                    height: width
                     visible: !!imageSource
                     imageSource: root.activity?.image ?? ""
                     fallbackIcon: "material:" + (root.activity?.icon ?? "notifications")
@@ -151,13 +165,15 @@ Item {
                     anchors.centerIn: parent
                     visible: !root.activity?.image && !root.customIcon
                     name: root.activity?.icon ?? "notifications"
-                    size: root.expanded ? Theme.iconSizeMedium : parent.width
+                    size: root.expanded ? Theme.iconSizeMedium : parent.innerIconExtent
                     color: root.foreground
                     filled: true
                 }
 
                 Loader {
-                    anchors.fill: parent
+                    anchors.centerIn: parent
+                    width: parent.innerIconExtent
+                    height: width
                     active: !!root.customIcon && !root.customFace && !root.activity?.image
                     sourceComponent: root.customIcon
                     readonly property var activity: root.activity
@@ -165,7 +181,7 @@ Item {
                     readonly property bool expanded: root.expanded
                     readonly property bool stable: root.stable
                     readonly property color foreground: root.foreground
-                    readonly property real iconSize: root.expanded ? Theme.iconSize : root.controller.compactIconSize
+                    readonly property real iconSize: root.expanded ? Theme.iconSize : parent.innerIconExtent
                     readonly property bool live: root.live && !root.customFace && !root.activity?.image
                     readonly property bool motionEnabled: live && root.rendererMotionEnabled
                     readonly property int motionDuration: root.controller.liveIconAnimationDuration

@@ -19,7 +19,7 @@ SettingsCard {
     iconName: "home"
     title: I18n.tr("Home compact", "island settings: home face card title")
     settingKey: root.keyPrefix + "Activities"
-    tags: ["island", "home", "compact", "clock", "volume", "brightness", "battery", "pill", "layout", "groups", "order"]
+    tags: ["island", "home", "compact", "clock", "media", "now playing", "lyrics", "volume", "brightness", "battery", "pill", "layout", "groups", "order"]
 
     // Island-layout bars edit the home layout on the Bar widgets page; a hosted island edits it right here.
     SettingsNavRow {
@@ -59,6 +59,20 @@ SettingsCard {
         value: root.store.setting("islandHomeClockDisplay")
         fallbackValue: "both"
         onValueSelected: value => root.store.apply("islandHomeClockDisplay", value)
+    }
+
+    SettingsButtonGroupRow {
+        settingKey: root.keyPrefix + "HomeMediaDisplay"
+        tags: ["island", "home", "compact", "media", "music", "now playing", "lyrics", "icon"]
+        resetStore: root.store
+        resetKeys: ["islandHomeMediaDisplay"]
+        text: I18n.tr("Media")
+        visible: SettingsData.islandHomeGroupEnabled(root.store.config, "media")
+        model: [I18n.tr("Now playing", "media widget style showing only the cover, visualizer and title"), I18n.tr("Icon", "island settings: level shown as icon only")]
+        values: ["nowPlaying", "icon"]
+        value: root.store.setting("islandHomeMediaDisplay")
+        fallbackValue: "nowPlaying"
+        onValueSelected: value => root.store.apply("islandHomeMediaDisplay", value)
     }
 
     SettingsButtonGroupRow {

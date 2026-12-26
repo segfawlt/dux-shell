@@ -9,6 +9,8 @@ import qs.Modules.ControlCenter
 import qs.Modules.DBar
 import qs.Modules.DDash
 import "../../Common/IslandActivities.js" as Activities
+import "../../Common/IslandGoodies.js" as Goodies
+import "../../DCommon/Common/WheelInput.js" as WheelInput
 
 QtObject {
     id: root
@@ -198,6 +200,16 @@ QtObject {
     property bool mediaControls: true
     property bool mediaLyrics: false
     property bool mediaScrollLyrics: false
+    property string homeMediaDisplay: "nowPlaying"
+    property string mediaArtworkShape: "rounded"
+    property string mediaVisualizerMode: "always"
+    property string mediaTitleMode: "always"
+    property int mediaTitleDuration: 2400
+    property real mediaTitleMaxWidth: 160
+    property string mediaScrollMode: "volume"
+    property bool mediaAccent: false
+    property real mediaWheelAccumulator: 0
+    readonly property real mediaTouchpadThreshold: 100
     property bool dashTabs: false
     property string dashDefaultTab: "overview"
     // Carries tab-bar focus across a face switch.
@@ -789,9 +801,59 @@ QtObject {
             "bottomRightRadius": root.dotSize / 2
         })
     readonly property var systemLevelActivities: ["volume", "brightness", "mic", "mediavolume"]
-    readonly property var systemStateActivities: ["capslock", "numlock", "touchpad", "keyboardlayout", "inputmethod", "audiooutput", "powerprofile", "idleinhibitor", "dnd", "charging", "airplanemode", "breakreminder", "mediaplayback"]
+    readonly property var systemStateActivities: ["capslock", "numlock", "touchpad", "keyboardlayout", "inputmethod", "audiooutput", "powerprofile", "idleinhibitor", "dnd", "charging", "airplanemode", "breakreminder", "mediaplayback", "bluetooth", "lowbattery", "privacy"]
     readonly property var systemActivities: systemLevelActivities.concat(systemStateActivities)
     readonly property var dotTransientActivities: ["notification", "live"].concat(systemActivities)
+    function handleMediaWheel(wheelEvent, modeOverride) {
+        if (!wheelEvent || WheelInput.isHorizontal(wheelEvent))
+            return false;
+        const deltaY = wheelEvent.angleDelta?.y ?? 0;
+        if (deltaY === 0) {
+            if (wheelEvent.phase === Qt.ScrollEnd)
+                root.mediaWheelAccumulator = 0;
+            return false;
+        }
+        const isTouchpad = WheelInput.isTouchpad(wheelEvent);
+        if (isTouchpad && wheelEvent.phase === Qt.ScrollBegin)
+            root.mediaWheelAccumulator = 0;
+        const player = MprisController.activePlayer;
+        const mode = modeOverride !== undefined ? modeOverride : root.mediaScrollMode;
+        const res = Goodies.mediaWheelAction(mode, deltaY, isTouchpad, root.mediaWheelAccumulator, root.mediaTouchpadThreshold, SettingsData.audioWheelScrollAmount, {
+            available: root.mediaAvailable && !!player,
+            volumeSupported: player?.volumeSupported ?? false,
+            volume: player?.volume ?? 0,
+            canSeek: player?.canSeek ?? false,
+            position: player?.position ?? 0,
+            length: player?.length ?? 0
+        });
+        root.mediaWheelAccumulator = res.remainder;
+        if (!res.accepted)
+            return false;
+        switch (res.action) {
+        case "volume":
+            if (player) {
+                SessionData.suppressOSDTemporarily();
+                player.volume = res.value;
+            }
+            break;
+        case "previous":
+            SessionData.suppressOSDTemporarily();
+            MprisController.previousOrRewind();
+            break;
+        case "next":
+            SessionData.suppressOSDTemporarily();
+            MprisController.next();
+            break;
+        case "seek":
+            if (player) {
+                SessionData.suppressOSDTemporarily();
+                player.position = res.value;
+            }
+            break;
+        }
+        wheelEvent.accepted = true;
+        return true;
+    }
     function isSystemActivity(activityId) {
         return root.systemActivities.indexOf(activityId) !== -1;
     }

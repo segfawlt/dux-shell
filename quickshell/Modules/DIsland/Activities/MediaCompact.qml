@@ -9,6 +9,11 @@ MediaActivityFace {
     dense: controller.compactDense
     isVertical: controller.isVertical
     artworkSize: controller.compactIconSize
+    artworkShape: controller.mediaArtworkShape
+    visualizerMode: controller.mediaVisualizerMode
+    titleMode: controller.mediaTitleMode
+    titleDuration: controller.mediaTitleDuration
+    titleMaxWidth: controller.mediaTitleMaxWidth
     clockVisible: controller.mediaClockVisible
     controlsVisible: controller.mediaControls
     lyricsEnabled: controller.mediaLyrics

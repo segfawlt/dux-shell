@@ -94,11 +94,25 @@ Item {
     readonly property string notchRole: root.controller.notchWraps && !root.controller.expanded && SettingsData.islandSetting(root.controller.barConfig, "islandNotchBlend") ? "notch" : ""
     readonly property string surfaceRole: root.highContrast ? "" : (root.activityRole || root.configuredRole || root.notchRole)
     readonly property bool ownColor: root.surfaceRole !== ""
-    readonly property color surfaceForeground: root.ownColor ? root.controller.roleForeground(root.surfaceRole) : Theme.surfaceText
+    readonly property bool mediaAccentWanted: root.controller.mediaAccent && !root.highContrast && !root.controller.expanded && root.controller.mediaAvailable && (root.controller.activeActivity === "media" || root.controller.activeActivity === "mediaplayback")
+    // Loaded lazily so MediaAccentService and TrackArtService stay uninstantiated when disabled.
+    Loader {
+        id: mediaAccentLoader
+        active: root.mediaAccentWanted
+        sourceComponent: QtObject {
+            readonly property bool active: MediaAccentService.artAccent
+            readonly property color fill: MediaAccentService.accentSecondaryContainer
+            readonly property color foreground: MediaAccentService.onAccentSecondaryContainer
+        }
+    }
+    readonly property bool mediaAccentActive: root.mediaAccentWanted && (mediaAccentLoader.item?.active ?? false)
+    readonly property color surfaceForeground: root.ownColor ? root.controller.roleForeground(root.surfaceRole) : root.mediaAccentActive ? mediaAccentLoader.item.foreground : Theme.surfaceText
     readonly property color activityForeground: !root.highContrast && root.activityColors && root.liveActivity?.foreground ? root.controller.roleForeground(root.liveActivity.foreground) : root.surfaceForeground
     readonly property color effectiveSurfaceColor: {
         if (root.ownColor)
             return Theme.withAlpha(root.controller.roleFill(root.surfaceRole), root.islandOpacity);
+        if (root.mediaAccentActive)
+            return Theme.withAlpha(mediaAccentLoader.item.fill, root.islandOpacity);
         return root.embedded ? root.bandColor : root.highContrast ? Theme.highContrastSurface : Theme.withAlpha(root.surfaceColor, root.islandOpacity);
     }
     readonly property real surfaceOpacity: root.effectiveSurfaceColor.a
@@ -333,13 +347,26 @@ Item {
         root.motionStartBounds = Qt.rect(left, top, right - left, bottom - top);
     }
 
+    readonly property bool compactMediaGestureActive: !root.controller.expanded && (root.controller.activeActivity === "media" || root.controller.activeActivity === "mediaplayback") && root.controller.mediaAvailable
+
     // Without a face to swap to, a right-click falls through to the bar's own right-click action.
     function acceptsClick(button) {
-        return button !== Qt.RightButton || root.controller.mediaFaceToggleAvailable;
+        if (button === Qt.RightButton)
+            return root.controller.mediaFaceToggleAvailable;
+        if (button === Qt.MiddleButton)
+            return root.compactMediaGestureActive && (MprisController.activePlayer?.canTogglePlaying ?? false);
+        return true;
     }
 
     function handleClick(button) {
         SettingsData.recordBarInteraction(root.effectiveScreen, root.controller.barConfig?.id);
+        if (button === Qt.MiddleButton) {
+            if (root.compactMediaGestureActive && MprisController.activePlayer?.canTogglePlaying) {
+                SessionData.suppressOSDTemporarily();
+                MprisController.activePlayer.togglePlaying();
+            }
+            return;
+        }
         if (button === Qt.RightButton)
             root.controller.toggleMediaFace();
         else if (root.controller.hoverExpandBlocked)
@@ -478,7 +505,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             onPressed: mouse => mouse.accepted = root.acceptsClick(mouse.button)
             enabled: !root.controller.expanded || !root.controller.activityOwnsBlankClicks
             onClicked: mouse => root.handleClick(mouse.button)
@@ -487,6 +514,8 @@ Item {
                     wheel.accepted = false;
                     return;
                 }
+                if (root.compactMediaGestureActive && root.controller.handleMediaWheel(wheel))
+                    return;
                 root.scrollWheel(wheel);
                 wheel.accepted = true;
             }
@@ -599,10 +628,12 @@ Item {
 
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             onPressed: mouse => mouse.accepted = root.acceptsClick(mouse.button)
             onClicked: mouse => root.handleClick(mouse.button)
             onWheel: wheel => {
+                if (root.compactMediaGestureActive && root.controller.handleMediaWheel(wheel))
+                    return;
                 root.scrollWheel(wheel);
                 wheel.accepted = true;
             }
@@ -707,6 +738,7 @@ Item {
         HomeCompact {
             controller: root.controller
             systemModel: root.systemModel
+            mediaModel: root.mediaModel
             foreground: root.surfaceForeground
         }
     }
