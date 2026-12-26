@@ -414,3 +414,45 @@ function timerPayload(timer, announce, labels) {
         ]
     };
 }
+
+function shouldUseInlineVolumeWing(style, state) {
+    var s = state || {};
+    if (style !== "bar" && style !== "ring")
+        return false;
+    return s.activitiesEnabled === true
+        && (s.slotLimit === undefined || Number(s.slotLimit) > 0)
+        && s.dotMode !== true
+        && s.expanded !== true
+        && s.activeActivity !== "volume"
+        && s.activeActivity !== "mediavolume"
+        && (s.activeActivity === "home" || s.activeActivity === "media" || s.activeActivity === "mediaplayback")
+        && s.mediaAvailable === true
+        && (s.mediaPlaying === true || s.activeActivity === "media");
+}
+
+function volumeWingPayload(style, info) {
+    var d = info || {};
+    var source = style === "ring" ? "volumepeek-ring" : "volumepeek-bar";
+    var ttl = Math.max(500, Math.round(Number(d.ttl) || 2200));
+    var ratio = Math.max(0, Math.min(1, Number(d.ratio) || 0));
+    return {
+        source: source,
+        payload: {
+            category: "hardware",
+            priorityClass: "high",
+            priority: 75,
+            position: "right",
+            persistent: true,
+            announce: false,
+            ttl: ttl,
+            compact: "label",
+            stableCompact: "label",
+            icon: String(d.icon || "volume_up"),
+            title: String(d.title || "0%"),
+            progress: ratio,
+            screen: String(d.screen || ""),
+            barId: String(d.barId || ""),
+            clickAction: "expand"
+        }
+    };
+}

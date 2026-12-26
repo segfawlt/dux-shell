@@ -166,3 +166,69 @@ test("recording and timer payloads format durations, progress, and persistence t
     assert.equal(done.subtitle, "Done");
     assert.equal(done.actions[0].id, "dismiss");
 });
+
+test("inline volume wing eligibility and payload normalize cleanly for bar and ring styles", () => {
+    const baseState = {
+        activitiesEnabled: true,
+        dotMode: false,
+        expanded: false,
+        activeActivity: "home",
+        mediaAvailable: true,
+        mediaPlaying: true
+    };
+    assert.equal(g.shouldUseInlineVolumeWing("bar", baseState), true);
+    assert.equal(g.shouldUseInlineVolumeWing("ring", baseState), true);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "media", mediaPlaying: false }), true);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "mediaplayback", mediaPlaying: true }), true);
+    assert.equal(g.shouldUseInlineVolumeWing("replace", baseState), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, mediaPlaying: false }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "volume" }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "mediavolume" }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, expanded: true }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, dotMode: true }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activitiesEnabled: false }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, slotLimit: 0 }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, slotLimit: 1 }), true);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "media", mediaAvailable: false }), false);
+    assert.equal(g.shouldUseInlineVolumeWing("bar", { ...baseState, activeActivity: "notification" }), false);
+
+    const activities = loadScript(new URL("../Common/IslandActivities.js", import.meta.url));
+    const longVolId = g.driveActivityId("vol-" + "HDMI-A-1_".repeat(10) + "island");
+    assert.ok(longVolId.length <= 64);
+    assert.equal(activities.validId(longVolId), true);
+
+    const now = 10000;
+    const defaults = plain(g.volumeWingPayload("bar", {}));
+    assert.equal(defaults.payload.icon, "volume_up");
+    assert.equal(defaults.payload.title, "0%");
+    assert.equal(defaults.payload.priorityClass, "high");
+    assert.equal(defaults.payload.priority, 75);
+
+    const bar = plain(g.volumeWingPayload("bar", { icon: "volume_up", title: "72%", ratio: 1.4, ttl: 200, screen: "eDP-1", barId: "top" }));
+    assert.equal(bar.source, "volumepeek-bar");
+    assert.equal(bar.payload.position, "right");
+    assert.equal(bar.payload.persistent, true);
+    assert.equal(bar.payload.announce, false);
+    assert.equal(bar.payload.clickAction, "expand");
+    assert.equal(bar.payload.progress, 1);
+    assert.equal(bar.payload.ttl, 500);
+    const barEntry = activities.normalize(bar.source, "vol", bar.payload, now);
+    assert.equal(barEntry.announce, false);
+    assert.equal(barEntry.persistent, true);
+    assert.equal(barEntry.expiresAt, now + 500);
+
+    const timerEntry60 = activities.normalize("timer", "t1", { persistent: true, position: "right", priorityClass: "high", priority: 60, title: "01:00" }, now);
+    const volEntry75 = activities.normalize(bar.source, longVolId, bar.payload, now);
+    const urgentEntry90 = activities.normalize("alert", "u1", { persistent: true, position: "right", priorityClass: "urgent", priority: 90, title: "Alert" }, now);
+    assert.equal(activities.stableEntries([timerEntry60, volEntry75], "eDP-1", "top", [], {}, 1)[0].source, bar.source);
+    assert.equal(activities.stableEntries([timerEntry60, volEntry75, urgentEntry90], "eDP-1", "top", [], {}, 1)[0].source, "alert");
+
+    const ring = plain(g.volumeWingPayload("ring", { ratio: -0.2, ttl: 2400 }));
+    assert.equal(ring.source, "volumepeek-ring");
+    assert.equal(ring.payload.progress, 0);
+    assert.equal(ring.payload.ttl, 2400);
+    const ringEntry = activities.normalize(ring.source, "vol", ring.payload, now);
+    assert.equal(ringEntry.announce, false);
+    assert.equal(ringEntry.persistent, true);
+    assert.equal(ringEntry.expiresAt, now + 2400);
+});

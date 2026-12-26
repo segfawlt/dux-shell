@@ -21,8 +21,11 @@ Item {
     readonly property real animationIntensity: Math.max(0.1, Math.min(1, root.controller.liveIconAnimationIntensity / 100))
     property string animatedActivityKey: ""
     readonly property bool iconOnly: !expanded && (vertical || (stable ? activity?.stableCompact : activity?.compact) === "icon")
-    readonly property bool hasProgressRing: !root.expanded && Number.isFinite(root.activity?.progress) && root.activity.progress >= 0
-    readonly property real measuredLength: customFace ? (customLoader.item?.implicitWidth || controller.mediaCompactMaxLength) : iconOnly ? controller.compactFaceThickness : controller.compactIconSize + Theme.spacingM * 2 + Theme.spacingS + Math.max(titleMetrics.width, controller.compactDense ? 0 : subtitleMetrics.width)
+    readonly property bool hasProgress: Number.isFinite(root.activity?.progress) && root.activity.progress >= 0
+    readonly property bool inlineProgressBar: !root.expanded && !root.iconOnly && root.hasProgress && root.activity?.source === "volumepeek-bar"
+    readonly property bool hasProgressRing: !root.expanded && root.hasProgress && !root.inlineProgressBar
+    readonly property real inlineBarTrackLength: Theme.iconSizeLarge + Theme.spacingM
+    readonly property real measuredLength: customFace ? (customLoader.item?.implicitWidth || controller.mediaCompactMaxLength) : iconOnly ? controller.compactFaceThickness : controller.compactIconSize + Theme.spacingM * 2 + Theme.spacingS + (inlineProgressBar ? inlineBarTrackLength + Theme.spacingS : 0) + Math.max(titleMetrics.width, controller.compactDense ? 0 : subtitleMetrics.width)
     readonly property real expandedWidth: customFace ? (customLoader.item?.implicitWidth || controller.mediaCompactMaxLength) : controller.mediaCompactMaxLength
     readonly property real expandedHeight: customFace ? (customLoader.item?.implicitHeight || controller.compactFaceThickness + Theme.spacingL * 2) : content.implicitHeight + Theme.spacingL * 2
     onExpandedWidthChanged: {
@@ -258,8 +261,34 @@ Item {
                 }
             }
 
+            Rectangle {
+                id: inlineTrack
+                visible: root.inlineProgressBar
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.inlineBarTrackLength
+                height: Theme.spacingXS
+                radius: height / 2
+                color: Theme.withAlpha(root.foreground, 0.22)
+
+                Rectangle {
+                    width: parent.width * Math.max(0, Math.min(1, root.activity?.progress ?? 0))
+                    height: parent.height
+                    radius: parent.radius
+                    color: root.foreground
+
+                    Behavior on width {
+                        enabled: !Theme.reduceMotion
+                        NumberAnimation {
+                            duration: Theme.expressiveDurations.expressiveFastEffects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.expressiveCurves.expressiveFastEffects
+                        }
+                    }
+                }
+            }
+
             Column {
-                width: Math.max(0, parent.width - (root.expanded ? Theme.iconSizeLarge : root.controller.compactIconSize) - parent.spacing - (root.expanded ? dismissButton.width + parent.spacing : 0))
+                width: Math.max(0, parent.width - (root.expanded ? Theme.iconSizeLarge : root.controller.compactIconSize) - parent.spacing - (root.inlineProgressBar ? inlineTrack.width + parent.spacing : 0) - (root.expanded ? dismissButton.width + parent.spacing : 0))
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !root.iconOnly
                 spacing: root.expanded ? Theme.spacingXXS : 0

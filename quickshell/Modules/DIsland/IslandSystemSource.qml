@@ -25,8 +25,22 @@ QtObject {
     property string kind: "volume"
     // Off: system levels and state changes keep their OSDs and only the face's own controls open this activity.
     property bool enabled: true
+    onEnabledChanged: {
+        if (!root.enabled)
+            root.clearVolumeWings();
+    }
     property bool chargingPulseEnabled: true
     property bool mediaTrackPulseEnabled: true
+    property string mediaVolumeOsdStyle: "bar"
+    property bool activitiesEnabled: true
+    property string _lastVolumeWingKind: "volume"
+    readonly property string volumeWingEntryId: Goodies.driveActivityId("vol-" + (root.controller.screen?.name ?? "default") + "_" + (root.controller.barConfig?.id ?? "island"))
+    onMediaVolumeOsdStyleChanged: {
+        if (root.mediaVolumeOsdStyle === "replace")
+            root.clearVolumeWings();
+        else
+            IslandActivityService.remove(root.mediaVolumeOsdStyle === "ring" ? "volumepeek-bar" : "volumepeek-ring", root.volumeWingEntryId);
+    }
     property bool bluetoothPulseEnabled: true
     property bool lowBatteryPulseEnabled: true
     property bool privacyPulseEnabled: true
@@ -296,6 +310,67 @@ QtObject {
         }
     }
 
+    function clearVolumeWings() {
+        IslandActivityService.remove("volumepeek-bar", root.volumeWingEntryId);
+        IslandActivityService.remove("volumepeek-ring", root.volumeWingEntryId);
+    }
+
+    function showVolumePulse(activityKind) {
+        if (!root.enabled || SessionData.suppressOSD)
+            return false;
+        const style = root.mediaVolumeOsdStyle;
+        const source = style === "ring" ? "volumepeek-ring" : "volumepeek-bar";
+        const excluded = root.controller.presentationSession?.excludedSources ?? [];
+        const inlineWing = Goodies.shouldUseInlineVolumeWing(style, {
+            activitiesEnabled: root.activitiesEnabled && !excluded.includes(source),
+            slotLimit: root.controller.presentationSession?.slotLimit ?? 0,
+            dotMode: root.controller.dotMode,
+            expanded: root.controller.expanded,
+            activeActivity: root.controller.activeActivity,
+            mediaAvailable: root.controller.mediaAvailable,
+            mediaPlaying: MprisController.activePlayer?.isPlaying ?? false
+        });
+        if (!inlineWing) {
+            root.clearVolumeWings();
+            return root.show(activityKind);
+        }
+        let icon = "";
+        let ratio = 0;
+        let title = "";
+        if (activityKind === "mediavolume") {
+            const player = root.mediaPlayer;
+            const volPct = Math.min(100, Math.round((player?.volume ?? 0) * 100));
+            const isMuted = !!player && (player.volume ?? 0) === 0;
+            icon = isMuted ? "music_off" : "music_note";
+            ratio = Math.max(0, Math.min(1, volPct / 100));
+            title = isMuted ? I18n.tr("Muted", "island system face: muted value label") : volPct + "%";
+        } else {
+            const sinkAudio = AudioService.sink?.audio;
+            const volPct = Math.round(AudioService.sinkVolumePercent);
+            const maxVol = Math.max(1, AudioService.sinkMaxVolume);
+            const isMuted = !!sinkAudio && (sinkAudio.muted ?? false);
+            icon = AudioService.sinkVolumeIconName;
+            ratio = isMuted ? 0 : Math.max(0, Math.min(1, volPct / maxVol));
+            title = isMuted ? I18n.tr("Muted", "island system face: muted value label") : volPct + "%";
+        }
+        const wing = Goodies.volumeWingPayload(style, {
+            ttl: root.controller.transientTimeout,
+            icon: icon,
+            title: title,
+            ratio: ratio,
+            screen: root.controller.screen?.name ?? "",
+            barId: root.controller.barConfig?.id ?? ""
+        });
+        IslandActivityService.remove(wing.source === "volumepeek-ring" ? "volumepeek-bar" : "volumepeek-ring", root.volumeWingEntryId);
+        root._lastVolumeWingKind = activityKind;
+        if (IslandActivityService.publish(wing.source, root.volumeWingEntryId, wing.payload)) {
+            if ((root.controller.presentationSession?.stableEntries ?? []).some(entry => entry.source === wing.source && entry.id === root.volumeWingEntryId))
+                return true;
+            root.clearVolumeWings();
+        }
+        return root.show(activityKind);
+    }
+
     function show(activityKind) {
         if (!enabled || SessionData.suppressOSD)
             return false;
@@ -303,6 +378,8 @@ QtObject {
     }
 
     function open(activityKind) {
+        if (activityKind === "volume" || activityKind === "mediavolume")
+            root.clearVolumeWings();
         if (!controller.requestSystemActivity(activityKind))
             return false;
         kind = activityKind;
@@ -355,12 +432,12 @@ QtObject {
 
         function onVolumeChanged() {
             if (SettingsData.osdVolumeEnabled)
-                root.show("volume");
+                root.showVolumePulse("volume");
         }
 
         function onMutedChanged() {
             if (SettingsData.osdVolumeEnabled)
-                root.show("volume");
+                root.showVolumePulse("volume");
         }
     }
 
@@ -406,7 +483,19 @@ QtObject {
 
         function onVolumeChanged() {
             if (root.mediaPlayer?.volumeSupported && !root._mediaPlayerSettling)
-                root.show("mediavolume");
+                root.showVolumePulse("mediavolume");
+        }
+    }
+
+    property Connections volumeWingActionConnection: Connections {
+        target: IslandActivityService
+        enabled: root.enabled
+
+        function onActionInvoked(source, id, action) {
+            if ((source !== "volumepeek-bar" && source !== "volumepeek-ring") || id !== root.volumeWingEntryId || action !== "expand")
+                return;
+            root.clearVolumeWings();
+            root.open(root._lastVolumeWingKind || "volume");
         }
     }
 
@@ -451,6 +540,7 @@ QtObject {
     onConsumesInputMethodChanged: syncInputMethodRef(consumesInputMethod)
 
     Component.onDestruction: {
+        root.clearVolumeWings();
         syncLayoutRef(false);
         syncInputMethodRef(false);
     }

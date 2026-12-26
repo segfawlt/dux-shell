@@ -5452,6 +5452,44 @@
     "icon": "visibility"
   },
   {
+    "section": "islandMediaVolumeOsd",
+    "label": "Volume",
+    "tabIndex": 3,
+    "category": "General",
+    "keywords": [
+      "active",
+      "audio",
+      "bar",
+      "edge",
+      "general",
+      "indicator",
+      "inline",
+      "island",
+      "keep",
+      "loudness",
+      "media",
+      "music",
+      "osd",
+      "panel",
+      "playback",
+      "playing",
+      "replace",
+      "right",
+      "ring",
+      "sound",
+      "speaker",
+      "statusbar",
+      "taskbar",
+      "topbar",
+      "visible",
+      "volume",
+      "while"
+    ],
+    "parentLabel": "Bar",
+    "description": "Keep media visible with an inline right-edge indicator while playback is active",
+    "conditionKey": "islandEnabled"
+  },
+  {
     "section": "islandRouteWallpaper",
     "label": "Wallpapers",
     "tabIndex": 3,
@@ -11552,7 +11590,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:61",
+    "section": "barWidgetOption:IslandOptions.qml:62",
     "label": "Bluetooth",
     "tabIndex": 22,
     "keywords": [],
@@ -11592,7 +11630,7 @@
     "optionFile": "PrivacyOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:59",
+    "section": "barWidgetOption:IslandOptions.qml:60",
     "label": "Charging",
     "tabIndex": 22,
     "keywords": [],
@@ -11600,7 +11638,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:67",
+    "section": "barWidgetOption:IslandOptions.qml:68",
     "label": "Clear badge on open",
     "tabIndex": 22,
     "keywords": [],
@@ -11840,7 +11878,7 @@
     "optionFile": "ClockOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:64",
+    "section": "barWidgetOption:IslandOptions.qml:65",
     "label": "Devices",
     "tabIndex": 22,
     "keywords": [],
@@ -11905,7 +11943,7 @@
     "optionFile": "SystemMonitorOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:66",
+    "section": "barWidgetOption:IslandOptions.qml:67",
     "label": "Expand by default",
     "tabIndex": 22,
     "keywords": [],
@@ -12220,7 +12258,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:62",
+    "section": "barWidgetOption:IslandOptions.qml:63",
     "label": "Low Battery",
     "tabIndex": 22,
     "keywords": [],
@@ -12316,7 +12354,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:60",
+    "section": "barWidgetOption:IslandOptions.qml:61",
     "label": "Media playback",
     "tabIndex": 22,
     "keywords": [],
@@ -12348,7 +12386,7 @@
     "optionFile": "WorkspaceSwitcherOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:68",
+    "section": "barWidgetOption:IslandOptions.qml:69",
     "label": "Motion",
     "tabIndex": 22,
     "keywords": [],
@@ -12541,7 +12579,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:63",
+    "section": "barWidgetOption:IslandOptions.qml:64",
     "label": "Privacy",
     "tabIndex": 22,
     "keywords": [],
@@ -12557,7 +12595,7 @@
     "optionFile": "WorkspaceSwitcherOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:65",
+    "section": "barWidgetOption:IslandOptions.qml:66",
     "label": "Screen sharing",
     "tabIndex": 22,
     "keywords": [],
@@ -12895,7 +12933,7 @@
     "optionFile": "AppsDockOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:69",
+    "section": "barWidgetOption:IslandOptions.qml:70",
     "label": "Spring",
     "tabIndex": 22,
     "keywords": [],
@@ -12903,7 +12941,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:71",
+    "section": "barWidgetOption:IslandOptions.qml:72",
     "label": "Spring damping",
     "tabIndex": 22,
     "keywords": [],
@@ -12911,7 +12949,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:72",
+    "section": "barWidgetOption:IslandOptions.qml:73",
     "label": "Spring mass",
     "tabIndex": 22,
     "keywords": [],
@@ -12919,7 +12957,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:70",
+    "section": "barWidgetOption:IslandOptions.qml:71",
     "label": "Spring stiffness",
     "tabIndex": 22,
     "keywords": [],
@@ -13071,6 +13109,14 @@
     "optionFile": "AppsDockOptions.qml"
   },
   {
+    "section": "barWidgetOption:IslandOptions.qml:58",
+    "label": "Volume",
+    "tabIndex": 22,
+    "keywords": [],
+    "runtimeType": "barWidgetOption",
+    "optionFile": "IslandOptions.qml"
+  },
+  {
     "section": "barWidgetOption:IslandOptions.qml:4",
     "label": "Volume style",
     "tabIndex": 22,
@@ -13095,7 +13141,7 @@
     "optionFile": "IslandOptions.qml"
   },
   {
-    "section": "barWidgetOption:IslandOptions.qml:58",
+    "section": "barWidgetOption:IslandOptions.qml:59",
     "label": "Workspace Switch",
     "tabIndex": 22,
     "keywords": [],
@@ -22131,6 +22177,44 @@
     ],
     "parentLabel": "Bar",
     "description": "New notifications show as regular popups",
+    "conditionKey": "dotEnabled"
+  },
+  {
+    "section": "dotMediaVolumeOsd",
+    "label": "Volume",
+    "tabIndex": 65,
+    "category": "Dot",
+    "keywords": [
+      "active",
+      "audio",
+      "bar",
+      "dot",
+      "edge",
+      "indicator",
+      "inline",
+      "island",
+      "keep",
+      "loudness",
+      "media",
+      "music",
+      "osd",
+      "panel",
+      "playback",
+      "playing",
+      "replace",
+      "right",
+      "ring",
+      "sound",
+      "speaker",
+      "statusbar",
+      "taskbar",
+      "topbar",
+      "visible",
+      "volume",
+      "while"
+    ],
+    "parentLabel": "Bar",
+    "description": "Keep media visible with an inline right-edge indicator while playback is active",
     "conditionKey": "dotEnabled"
   },
   {

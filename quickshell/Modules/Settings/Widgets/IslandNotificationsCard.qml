@@ -32,6 +32,21 @@ SettingsCard {
         onToggled: checked => root.store.apply("islandSystemOsd", !checked)
     }
 
+    SettingsButtonGroupRow {
+        settingKey: root.keyPrefix + "MediaVolumeOsd"
+        tags: ["island", "volume", "media", "music", "osd", "inline", "bar", "ring", "replace", "playing"]
+        visible: root.store.setting("islandSystemOsd")
+        resetStore: root.store
+        resetKeys: ["islandMediaVolumeOsd"]
+        text: I18n.tr("Volume", "island settings: volume indicator style while media plays")
+        description: I18n.tr("Keep media visible with an inline right-edge indicator while playback is active", "island settings: inline volume style while media plays description")
+        model: [I18n.tr("Bar", "island settings: inline volume bar wing option"), I18n.tr("Ring", "island settings: inline volume ring wing option"), I18n.tr("Replace", "island settings: full island volume takeover option")]
+        values: ["bar", "ring", "replace"]
+        value: root.store.setting("islandMediaVolumeOsd")
+        fallbackValue: "bar"
+        onValueSelected: value => root.store.apply("islandMediaVolumeOsd", value)
+    }
+
     SettingsToggleRow {
         settingKey: root.keyPrefix + "WorkspaceOsd"
         tags: ["island", "workspace", "switch", "osd"]

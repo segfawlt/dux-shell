@@ -12,7 +12,7 @@ Column {
 
     readonly property bool activitiesEnabled: root.store.setting("islandActivitiesEnabled")
     readonly property var sourceOverrides: root.store.setting("islandActivitySourceOverrides") || {}
-    readonly property var overrideSources: [...new Set(IslandActivityService.entries.filter(entry => entry.persistent).map(entry => entry.source).concat(Object.keys(root.sourceOverrides)))]
+    readonly property var overrideSources: [...new Set(IslandActivityService.entries.filter(entry => entry.persistent && !entry.source.startsWith("volumepeek-")).map(entry => entry.source).concat(Object.keys(root.sourceOverrides)))]
     function sourceOverride(source, key) {
         return root.sourceOverrides[source]?.[key] || "activity";
     }

@@ -66,6 +66,7 @@ var ISLAND_DEFAULTS = {
     islandMediaScrollMode: "volume",
     islandMediaAccent: false,
     islandMediaTrackPulse: true,
+    islandMediaVolumeOsd: "bar",
     islandActivityDuration: 5000,
     islandActivityIconMotion: "activity",
     islandActivityIconMotionDuration: 650,

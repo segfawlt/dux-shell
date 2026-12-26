@@ -539,6 +539,11 @@ Item {
         enabled: SettingsData.islandSystemOsdHost(root.screen)?.id === root.barId
         chargingPulseEnabled: root.setting("islandChargingPulse")
         mediaTrackPulseEnabled: root.setting("islandMediaTrackPulse") !== false
+        mediaVolumeOsdStyle: {
+            const v = root.setting("islandMediaVolumeOsd");
+            return v === "ring" || v === "replace" ? v : "bar";
+        }
+        activitiesEnabled: activitySession.enabled
         bluetoothPulseEnabled: root.setting("islandBluetoothPulse") !== false
         lowBatteryPulseEnabled: root.setting("islandLowBatteryPulse") !== false
         privacyPulseEnabled: root.setting("islandPrivacyPulse") !== false
