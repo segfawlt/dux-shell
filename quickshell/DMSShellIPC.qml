@@ -1310,7 +1310,7 @@ Item {
 
             if (!widget.popoutTarget)
                 return `WIDGET_NO_POPOUT: ${widgetId}`;
-            return widget.popoutTarget.shouldBeVisible ? "visible" : "hidden";
+            return (widget.popoutTarget.shouldBeVisible && (widget.popoutOwned ?? true)) ? "visible" : "hidden";
         }
 
         function reveal(widgetId: string): string {

@@ -28,7 +28,7 @@ Column {
         const stored = currentKey || metric?.device;
         if (type && keys.indexOf(stored) < 0)
             keys.push(stored);
-        return ["cpu", "memory", "gpu", "disk", "net"].map(t => ({
+        return ["cpu", "memory", "gpu", "disk", "net", "power"].map(t => ({
                     type: t,
                     keys: keys.filter(k => SysmonCatalog.typeOf(k) === t)
                 })).filter(s => s.keys.length > 0);
@@ -63,8 +63,10 @@ Column {
 
     function edit(changes) {
         const next = Object.assign({}, metric, changes);
-        if (changes.device !== undefined)
+        if (changes.device !== undefined) {
             delete next.mount;
+            delete next.acMode;
+        }
         const normalized = SysmonCatalog.normalizeMetrics([next])[0];
         if (normalized)
             metricEdited(normalized);
@@ -165,7 +167,7 @@ Column {
                                     DeviceIcon {
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        name: candidate.entry?.icon ?? SysmonService.device(section.modelData.type)?.icon ?? "gpu"
+                                        name: candidate.entry?.icon ?? SysmonService.device(section.modelData.type)?.icon ?? SysmonService.valueIcon(section.modelData.type, "")
                                         size: Theme.iconSize
                                         color: candidate.iconColor
                                     }
@@ -179,6 +181,7 @@ Column {
     }
 
     SettingsRow {
+        visible: root.chips.length > 1
         title: I18n.tr("Show", "system monitor: values shown for a metric")
 
         body: DFilterChips {
@@ -256,6 +259,17 @@ Column {
         checked: root.metric?.hideIdle === true
         onToggled: checked => root.edit({
                 hideIdle: checked ? true : undefined
+            })
+    }
+
+    SettingsButtonGroupRow {
+        visible: root.allowDeviceOptions && root.type === "power"
+        text: I18n.tr("AC power", "system monitor power metric option: what to show while plugged in")
+        model: [I18n.tr("Charging", "battery status"), I18n.tr("Plugged in", "battery status"), I18n.tr("Hide", "system monitor power metric option: hide widget while plugged in")]
+        values: ["charge", "plugged", "hide"]
+        value: root.metric?.acMode ?? "charge"
+        onValueSelected: v => root.edit({
+                acMode: v === "charge" ? undefined : v
             })
     }
 

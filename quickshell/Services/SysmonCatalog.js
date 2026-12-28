@@ -14,7 +14,8 @@ const TYPES = {
     memory: [V("used", "pct", 75, 90), V("swap", "pct", 50, 80)],
     gpu: [V("usage", "pct", 70, 90), V("temp", "temp", 65, 80), V("vram", "pct", 80, 92), V("power", "power", null, null)],
     disk: [V("space", "pct", 75, 90), V("read", "rate", null, null), V("write", "rate", null, null)],
-    net: [V("down", "rate", null, null), V("up", "rate", null, null)]
+    net: [V("down", "rate", null, null), V("up", "rate", null, null)],
+    power: [V("power", "power", null, null)]
 };
 
 // The values behind the bar widget's option rows, in the order the rows list them.
@@ -32,13 +33,13 @@ const hasControl = s => /[\u0000-\u001f\u007f]/.test(s);
 function typeOf(deviceKey) {
     if (typeof deviceKey !== "string")
         return "";
-    const m = /^(cpu|memory|gpu|disk|net)(?::([\s\S]*))?$/.exec(deviceKey);
+    const m = /^(cpu|memory|gpu|disk|net|power)(?::([\s\S]*))?$/.exec(deviceKey);
     if (!m)
         return "";
     const suffix = m[2];
     if (suffix === undefined)
-        return m[1] === "cpu" || m[1] === "memory" || m[1] === "disk" || m[1] === "net" ? m[1] : "";
-    if (m[1] === "cpu" || m[1] === "memory")
+        return m[1] === "cpu" || m[1] === "memory" || m[1] === "disk" || m[1] === "net" || m[1] === "power" ? m[1] : "";
+    if (m[1] === "cpu" || m[1] === "memory" || m[1] === "power")
         return "";
     if (suffix.length === 0 || suffix.length > maxSuffix || hasControl(suffix))
         return "";
@@ -74,8 +75,10 @@ function formatValue(kind, value, opts) {
         return Math.round(value) + "°";
     case "clock":
         return (value / 1000).toFixed(1) + (o.short ? "" : " GHz");
-    case "power":
-        return Math.round(value) + " W";
+    case "power": {
+        const rounded = Math.round(value * 10) / 10;
+        return (!o.short && rounded > 0 && rounded < 10 ? rounded.toFixed(1) : Math.round(rounded)) + " W";
+    }
     case "rate":
         return o.short ? Format.formatRateCompact(value, true, true) : Format.formatRate(value);
     }
@@ -138,6 +141,8 @@ function normalizeMetrics(input) {
             if (m.hideIdle === true)
                 metric.hideIdle = true;
         }
+        if (type === "power" && (m.acMode === "plugged" || m.acMode === "hide"))
+            metric.acMode = m.acMode;
         out.push(metric);
     }
     return out;
@@ -250,7 +255,7 @@ function modulesFor(metrics, extras) {
             set[has("temp") || has("clock") ? "cpu" : "cpu-usage"] = true;
         else if (type === "memory")
             set["memory-usage"] = true;
-        else if (type === "gpu")
+        else if (type === "gpu" || type === "power")
             set[type] = true;
         else if (type === "disk") {
             if (has("read") || has("write"))

@@ -91,7 +91,7 @@ Item {
                     required property int index
                     readonly property var entry: root.entries[index] ?? ({})
                     readonly property real fraction: root.asleep ? 0 : Math.min(Math.max(entry.fraction ?? 0, 0), 1)
-                    readonly property string valueText: root.asleep ? I18n.tr("Idle", "device state") : (entry.shortText ?? entry.text ?? "—")
+                    readonly property string valueText: root.asleep ? (root.row.idleText || I18n.tr("Idle", "device state")) : (entry.shortText ?? entry.text ?? "—")
 
                     Layout.fillWidth: true
                     spacing: root.zoomed.spacingS
@@ -128,7 +128,7 @@ Item {
                         text: line.valueText
                         font.pixelSize: root.zoomed.fontSizeSmall
                         font.weight: line.index === 0 ? Theme.fontWeightMedium : Font.Normal
-                        color: root.asleep || line.index > 0 ? root.mutedColor : root.contentColor
+                        color: (root.asleep && root.row.idleMuted !== false) || line.index > 0 ? root.mutedColor : root.contentColor
                     }
                 }
             }

@@ -85,6 +85,14 @@ Singleton {
     property var sensors: []
     property var memoryModules: null
     property var availableModules: []
+    property bool powerAvailable: false
+    property var powerWatts: null
+    property string powerState: ""
+    property var powerAcOnline: null
+    property bool _powerRefreshPending: false
+    property var _powerRefreshFailed: []
+    property int _powerRequestSeq: 0
+    property int _lastAppliedPowerSeq: 0
 
     property var processes: []
     property var allProcesses: []
@@ -267,6 +275,14 @@ Singleton {
             sensors = [];
         if (!hasModule("memory-modules"))
             memoryModules = null;
+        if (!hasModule("power")) {
+            _powerRequestSeq++;
+            _lastAppliedPowerSeq = _powerRequestSeq;
+            powerAvailable = false;
+            powerWatts = null;
+            powerState = "";
+            powerAcOnline = null;
+        }
         if (!hasModule("network")) {
             networkInterfaces = [];
             lastNetworkStats = null;
@@ -401,12 +417,13 @@ Singleton {
 
         isUpdating = true;
         const generation = subscriptionGeneration;
+        const powerSeq = params.modules.includes("power") ? ++_powerRequestSeq : undefined;
         const asRoot = unlocked;
         request("dgop.meta", params, response => {
             if (!response.result) {
                 log.warn("dgop.meta failed:", response.error || "empty result");
             } else if (pollingActive && generation === subscriptionGeneration) {
-                parseData(response.result);
+                parseData(response.result, powerSeq);
                 // Per-process rates of a module just added need a second sample; take it soon, like the first CPU sample.
                 if (generation === primeGeneration) {
                     primeGeneration = -1;
@@ -432,6 +449,42 @@ Singleton {
     function refreshSoon() {
         if (pollingActive)
             primeTimer.restart();
+    }
+
+    function refreshPower(onFailed) {
+        if (!dgopAvailable || !hasModule("power") || !isModuleAvailable("power")) {
+            if (onFailed)
+                onFailed();
+            return;
+        }
+        if (onFailed)
+            _powerRefreshFailed.push(onFailed);
+        if (_powerRefreshPending)
+            return;
+        _powerRefreshPending = true;
+        Qt.callLater(() => {
+            _powerRefreshPending = false;
+            const failed = _powerRefreshFailed;
+            _powerRefreshFailed = [];
+            if (!dgopAvailable || !hasModule("power") || !isModuleAvailable("power")) {
+                for (const cb of failed)
+                    cb();
+                return;
+            }
+            const generation = subscriptionGeneration;
+            const powerSeq = ++_powerRequestSeq;
+            request("dgop.meta", {
+                "modules": ["power"]
+            }, response => {
+                if (!response.result) {
+                    for (const cb of failed)
+                        cb();
+                    return;
+                }
+                if (pollingActive && generation === subscriptionGeneration && hasModule("power") && powerSeq >= _lastAppliedPowerSeq)
+                    parseData(response.result, powerSeq);
+            });
+        });
     }
 
     function initializeGpuMetadata() {
@@ -569,7 +622,7 @@ Singleton {
     function isModuleAvailable(module) {
         if (availableModules.length > 0)
             return availableModules.includes(module);
-        return !["sensors", "memory-modules", "process-gpu", "process-io", "process-net", "process-members"].includes(module);
+        return !["sensors", "memory-modules", "process-gpu", "process-io", "process-net", "process-members", "power"].includes(module);
     }
 
     function initializeSystemMetadata() {
@@ -685,7 +738,7 @@ Singleton {
         return "";
     }
 
-    function parseData(data) {
+    function parseData(data, powerSeq) {
         const sampleTime = Date.now();
         const samples = [];
         const departed = [];
@@ -905,6 +958,17 @@ Singleton {
 
         if (hasModule("memory-modules") && data.memorymodules)
             memoryModules = data.memorymodules;
+
+        if (hasModule("power") && data.power && (powerSeq === undefined || powerSeq >= _lastAppliedPowerSeq)) {
+            if (powerSeq !== undefined)
+                _lastAppliedPowerSeq = powerSeq;
+            powerAvailable = data.power.available === true;
+            powerWatts = powerAvailable && Number.isFinite(data.power.watts) ? Math.round(data.power.watts * 10) / 10 : null;
+            powerState = powerAvailable ? (data.power.state || "") : "";
+            powerAcOnline = powerAvailable && typeof data.power.acOnline === "boolean" ? data.power.acOnline : null;
+            if (powerAvailable && powerWatts !== null)
+                samples.push([SysmonHistory.key("power", "power"), powerWatts]);
+        }
 
         recordHistory(sampleTime, samples, departed);
 
@@ -1128,8 +1192,14 @@ Singleton {
 
     onDgopAvailableChanged: {
         if (!dgopAvailable) {
+            _powerRequestSeq++;
+            _lastAppliedPowerSeq = _powerRequestSeq;
             availableModules = [];
             _metaLoaded = false;
+            powerAvailable = false;
+            powerWatts = null;
+            powerState = "";
+            powerAcOnline = null;
             return;
         }
 

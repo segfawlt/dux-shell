@@ -13,6 +13,8 @@ function service() {
         diskMounts: [],
         refCount: 0,
         enabledModules: [],
+        _powerRequestSeq: 0,
+        _lastAppliedPowerSeq: 0,
         SettingsData: { controlCenterWidgets: [{ id: "diskUsage", enabled: true }] },
         DMSService: { sendRequest: (method, params, callback) => requests.push({ method, params, callback }) },
         log: { warn() {} },

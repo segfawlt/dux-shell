@@ -135,6 +135,14 @@ Item {
         return widgetVisibility[widgetId] ?? true;
     }
 
+    function ownsPopout(popout, widgetItem, defaultOwner = false) {
+        if (!popout || !popout.shouldBeVisible)
+            return true;
+        if (popout.sourceRegistration)
+            return popout.sourceRegistration.item === widgetItem;
+        return defaultOwner;
+    }
+
     readonly property var componentMap: {
         const baseMap = WidgetModel.builtinComponents({
             launcherButtonComponent,
@@ -546,19 +554,51 @@ Item {
             widgetThickness: surfaceContext.widgetThickness
             axis: surfaceContext.axis
             section: root.getWidgetSection(parent) || "right"
-            popoutTarget: PopoutService.processListPopoutLoader?.item ?? null
+            popoutTarget: {
+                for (const g of groups) {
+                    const item = popoutLoaderForRow(g.index)?.item;
+                    if (!item?.shouldBeVisible)
+                        continue;
+                    if (!root.ownsPopout(item, sysmonWidget, item !== PopoutService.batteryPopoutLoader?.item))
+                        continue;
+                    return item;
+                }
+                return popoutLoaderForRow(groups[hoveredGroup]?.index ?? groups[0]?.index ?? 0)?.item ?? null;
+            }
+            popoutOwned: root.ownsPopout(popoutTarget, sysmonWidget, popoutTarget !== PopoutService.batteryPopoutLoader?.item)
             parentScreen: surfaceContext.screen
             widgetData: parent.widgetData
             barConfig: root.surfaceContext.config
             isAutoHideBar: root.surfaceContext.config?.autoHide ?? false
 
+            function rowKey(row) {
+                const raw = shownMetrics[row]?.device || "";
+                return SysmonService.device(raw)?.key || raw;
+            }
+
+            function rowType(row) {
+                return SysmonCatalog.typeOf(rowKey(row));
+            }
+
+            function popoutLoaderForRow(row) {
+                return rowType(row) === "power" ? PopoutService.batteryPopoutLoader : PopoutService.processListPopoutLoader;
+            }
+
             function openPopout(row, mode) {
                 const section = root.getWidgetSection(parent) || "right";
-                // A row without a listed device (no data yet, an interface down, a drive removed) falls back to its metric's device.
-                const key = rows[row]?.key || shownMetrics[row]?.device || "";
-                const type = rows[row]?.type || SysmonCatalog.typeOf(key);
+                const key = rowKey(row);
+                const type = SysmonCatalog.typeOf(key);
+                if (type === "power") {
+                    return root.openWidgetPopout({
+                        loader: PopoutService.batteryPopoutLoader,
+                        widgetItem: sysmonWidget,
+                        section,
+                        triggerSource: sysmonWidget.triggerKey(row),
+                        mode
+                    });
+                }
                 const style = key ? popoutStyle : "processes";
-                root.openWidgetPopout({
+                return root.openWidgetPopout({
                     loader: PopoutService.processListPopoutLoader,
                     widgetItem: sysmonWidget,
                     section,
@@ -577,12 +617,17 @@ Item {
             }
 
             function triggerPopout(deviceType = "") {
+                if (hiddenByIdle || groups.length === 0)
+                    return;
                 const group = groups.find(g => deviceType && SysmonCatalog.typeOf(shownMetrics[g.index]?.device) === deviceType) ?? groups[0];
-                openPopout(group?.index ?? 0, "click");
+                openPopout(group.index, "click");
             }
 
             function triggerHoverPopout(widgetId, row) {
-                openPopout(row ?? 0, "hover");
+                if (hiddenByIdle || groups.length === 0)
+                    return false;
+                const targetRow = groups.some(g => g.index === row) ? row : groups[0].index;
+                return openPopout(targetRow, "hover");
             }
 
             onActivated: row => openPopout(row, "click")
@@ -631,7 +676,7 @@ Item {
 
         Battery {
             id: batteryWidget
-            batteryPopupVisible: PopoutService.batteryPopoutLoader?.item ? PopoutService.batteryPopoutLoader?.item.shouldBeVisible : false
+            batteryPopupVisible: !!popoutTarget?.shouldBeVisible && popoutOwned
             widgetThickness: surfaceContext.widgetThickness
             barThickness: surfaceContext.thickness
             axis: surfaceContext.axis
@@ -639,6 +684,7 @@ Item {
             barSpacing: barConfig?.spacing ?? 4
             barConfig: root.surfaceContext.config
             popoutTarget: PopoutService.batteryPopoutLoader?.item ?? null
+            popoutOwned: root.ownsPopout(popoutTarget, batteryWidget, true)
             parentScreen: surfaceContext.screen
             onToggleBatteryPopup: {
                 root.openWidgetPopout({

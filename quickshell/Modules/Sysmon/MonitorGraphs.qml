@@ -27,10 +27,10 @@ Rectangle {
                 const v = row.values[i];
                 out.push({
                     name: i === 0 ? row.name : row.name + " · " + v.label,
-                    text: row.asleep ? I18n.tr("Idle", "device state") : row.missing ? "—" : v.text,
-                    muted: row.asleep || row.missing,
+                    text: row.asleep ? (row.idleText || I18n.tr("Idle", "device state")) : row.missing ? "—" : v.text,
+                    muted: (row.asleep && row.idleMuted !== false) || row.missing,
                     kind: v.kind,
-                    history: v.history ?? [],
+                    history: row.asleep ? [] : (v.history ?? []),
                     maximum: v.maximum ?? 100,
                     color: MonitorMetrics.linePalette[out.length % MonitorMetrics.linePalette.length]
                 });

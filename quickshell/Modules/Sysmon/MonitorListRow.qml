@@ -26,7 +26,7 @@ Item {
     readonly property var extras: row.asleep ? [] : (row.values ?? []).slice(1)
     readonly property bool showTrend: !row.asleep && !!row.graph
     readonly property color levelColor: MonitorMetrics.levelColor(main?.level, accentColor)
-    readonly property string valueText: row.asleep ? I18n.tr("Idle", "device state") : (main?.text ?? "—")
+    readonly property string valueText: row.asleep ? (row.idleText || I18n.tr("Idle", "device state")) : (main?.text ?? "—")
 
     // From the lines the row shows, not their live text, so it holds still while values change.
     readonly property real naturalHeight: Math.max(zoomed.listRowMinHeight, zoomed.spacingS * 2 + nameText.implicitHeight + ((root.row.detail ?? "") !== "" ? zoomed.spacingXXS + detailText.implicitHeight : 0) + (root.extras.length > 0 ? zoomed.spacingXXS * 2 + extrasRow.implicitHeight : 0))
@@ -160,7 +160,7 @@ Item {
             text: root.valueText
             font.pixelSize: root.zoomed.fontSizeLarge
             font.weight: Theme.fontWeightMedium
-            color: root.row.asleep ? root.mutedColor : root.contentColor
+            color: root.row.asleep && root.row.idleMuted !== false ? root.mutedColor : root.contentColor
         }
     }
 }

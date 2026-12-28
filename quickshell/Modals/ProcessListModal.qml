@@ -31,13 +31,13 @@ DFloatingWindow {
         visible = true;
     }
 
-    // target: "processes", "disk" (Disks tab) or a device key, which opens the Performance tab on it.
+    // target: "processes", "power", "disk" (Disks tab) or a Performance device key.
     function showPage(target) {
         const t = typeof target === "string" ? target : "";
         const key = t === "net" ? (SysmonService.devices().find(e => e.type === "net")?.key ?? "cpu") : t;
         if (t === "disk") {
             currentTab = 2;
-        } else if (!SysmonService.device(key)) {
+        } else if (t === "power" || !SysmonService.device(key)) {
             currentTab = 0;
         } else {
             performanceKey = key;

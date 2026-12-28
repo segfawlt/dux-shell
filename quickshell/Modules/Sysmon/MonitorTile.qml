@@ -38,7 +38,7 @@ Item {
     readonly property var extras: asleep ? [] : (row.values ?? []).slice(1)
     readonly property real fraction: asleep || missing ? 0 : Math.min(Math.max(main?.fraction ?? 0, 0), 1)
     readonly property color levelColor: MonitorMetrics.levelColor(main?.level, accentColor)
-    readonly property string valueText: asleep ? I18n.tr("Idle", "device state") : missing ? "—" : (main?.text ?? "—")
+    readonly property string valueText: asleep ? (row.idleText || I18n.tr("Idle", "device state")) : missing ? "—" : (main?.text ?? "—")
     readonly property string shortValueText: missing ? "—" : (main?.shortText ?? valueText)
     readonly property var trend: missing || asleep ? ({}) : (row.trend ?? {})
     readonly property bool hasTrend: (trend.values?.length ?? 0) > 1
@@ -285,24 +285,31 @@ Item {
 
             Row {
                 anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 spacing: root.zoomed.spacingXS
 
                 DIcon {
+                    id: idleGlyph
                     anchors.verticalCenter: parent.verticalCenter
-                    name: "bedtime"
+                    name: root.row.idleIcon || "bedtime"
                     size: root.zoomed.iconSize
-                    color: root.mutedColor
+                    color: root.row.idleMuted === false ? root.contentColor : root.mutedColor
                 }
 
                 MonitorText {
                     halo: root.halo
                     anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, parent.width - idleGlyph.width - parent.spacing)
                     text: root.valueText
                     Accessible.ignored: true
+                    wrapMode: Text.NoWrap
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: root.zoomed.fontSizeSmall
+                    elide: Text.ElideRight
                     font.pixelSize: root.zoomed.fontSizeXLarge
                     font.weight: Theme.fontWeightMedium
-                    color: root.mutedColor
+                    color: root.row.idleMuted === false ? root.contentColor : root.mutedColor
                 }
             }
         }

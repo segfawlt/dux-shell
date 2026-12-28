@@ -12,6 +12,7 @@ Item {
     property bool surfaceLive: true
     property string section: "center"
     property var popoutTarget: null
+    property bool popoutOwned: true
     property var parentScreen: null
     property real widgetThickness: 30
     property real barThickness: 48

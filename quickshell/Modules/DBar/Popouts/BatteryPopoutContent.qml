@@ -8,12 +8,14 @@ import qs.Common
 import qs.Modules.Settings.Widgets
 import qs.Services
 import qs.DCommon.Widgets
+import "../../../Services/SysmonCatalog.js" as SysmonCatalog
 
 Item {
     id: root
 
     property bool active: false
     property bool showEdit: true
+    property string widgetId: "battery"
     property string barId: ""
     property var origin: null
     property bool batteryRefHeld: false
@@ -158,7 +160,7 @@ Item {
     }
 
     function openWidgetSettings() {
-        PopoutService.openBarWidgetSettings("battery", root.barId, root.origin);
+        PopoutService.openBarWidgetSettings(root.widgetId || "battery", root.barId, root.origin);
         dismissRequested();
     }
 
@@ -167,10 +169,9 @@ Item {
     }
 
     function powerRate() {
-        const rate = Math.abs(BatteryService.signedChangeRate);
-        if (rate <= 0.05)
-            return "";
-        return rate.toFixed(1) + " W";
+        const fast = !BatteryService.usePreferred && DgopService.powerAvailable && DgopService.powerWatts !== null ? DgopService.powerWatts : null;
+        const rate = (fast ?? SysmonService.powerFallbackWatts()) ?? 0;
+        return rate < 0.05 ? "" : SysmonCatalog.formatValue("power", rate);
     }
 
     function formatCapacity(value) {
@@ -220,6 +221,12 @@ Item {
         id: focusTimer
         interval: 0
         onTriggered: root.forceActiveFocus()
+    }
+
+    Ref {
+        service: DgopService
+        modules: ["power"]
+        active: root.active && root.showBattery && DgopService.isModuleAvailable("power") && !BatteryService.usePreferred
     }
 
     DFlickable {

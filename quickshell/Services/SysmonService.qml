@@ -16,6 +16,72 @@ Singleton {
     id: root
 
     readonly property var netKindOrder: ["ethernet", "wifi", "vpn", "other", "virtual", "loopback"]
+    readonly property bool hasPower: DgopService.availableModules.includes("power") || BatteryService.batteryAvailable
+
+    function powerPluggedIn() {
+        if (!BatteryService.usePreferred && DgopService.powerAvailable && DgopService.powerAcOnline !== null)
+            return DgopService.powerAcOnline;
+        return BatteryService.batteryAvailable && BatteryService.isPluggedIn;
+    }
+
+    function powerFallbackWatts() {
+        if (!BatteryService.batteryAvailable)
+            return null;
+        if (!BatteryService.usePreferred && DgopService.powerAvailable) {
+            if (DgopService.powerState === "charging" && !BatteryService.isCharging)
+                return null;
+            if (DgopService.powerState === "discharging" && BatteryService.isCharging)
+                return null;
+        }
+        return Math.abs(BatteryService.signedChangeRate);
+    }
+
+    function powerCharging() {
+        if (!BatteryService.usePreferred && DgopService.powerAvailable) {
+            if (DgopService.powerState !== "charging")
+                return false;
+            const w = DgopService.powerWatts ?? powerFallbackWatts();
+            return w === null || w >= 0.05;
+        }
+        return BatteryService.batteryAvailable && BatteryService.isCharging && Math.abs(BatteryService.signedChangeRate) >= 0.05;
+    }
+
+    function powerDischarging() {
+        if (!BatteryService.usePreferred && DgopService.powerAvailable) {
+            if (DgopService.powerState !== "discharging")
+                return false;
+            const w = DgopService.powerWatts ?? powerFallbackWatts();
+            return w === null || w >= 0.05;
+        }
+        return BatteryService.batteryAvailable && !BatteryService.isCharging && BatteryService.signedChangeRate <= -0.05;
+    }
+
+    function powerStatusText() {
+        if (BatteryService.usePreferred || !DgopService.powerAvailable)
+            return BatteryService.batteryStatus;
+        switch (DgopService.powerState) {
+        case "charging":
+            return powerCharging() ? I18n.tr("Charging", "battery status") : I18n.tr("Plugged in", "battery status");
+        case "discharging":
+            return powerDischarging() ? I18n.tr("Discharging", "battery status") : powerPluggedIn() ? I18n.tr("Plugged in", "battery status") : BatteryService.batteryStatus;
+        case "full":
+            return I18n.tr("Fully Charged", "battery status");
+        case "plugged":
+            return I18n.tr("Plugged in", "battery status");
+        }
+        return BatteryService.batteryStatus;
+    }
+
+    function powerEntry() {
+        return {
+            key: "power",
+            type: "power",
+            group: I18n.tr("Battery"),
+            icon: "bolt",
+            name: I18n.tr("Power", "battery stat label, charge or discharge rate in watts", true),
+            hidden: false
+        };
+    }
 
     function netKindName(kind) {
         switch (kind) {
@@ -177,6 +243,8 @@ Singleton {
         const shown = sortedNets().filter(n => showHidden || !Devices.isHiddenByDefault(n.kind));
         for (const n of shown)
             items.push(netEntry(n.net, n.kind, shown.filter(s => s.kind === n.kind).length));
+        if (options?.aggregates && hasPower)
+            items.push(powerEntry());
         return items;
     }
 
@@ -235,6 +303,8 @@ Singleton {
                 const n = nets.find(e => e.net.iface === p.id);
                 return n ? netEntry(n.net, n.kind, nets.filter(e => e.kind === n.kind).length) : null;
             }
+        case "power":
+            return !p.id && hasPower ? powerEntry() : null;
         }
         return null;
     }
@@ -251,6 +321,8 @@ Singleton {
             return I18n.tr("Disks", "process list window tab name");
         case "net":
             return I18n.tr("Network");
+        case "power":
+            return I18n.tr("Power", "battery stat label, charge or discharge rate in watts", true);
         }
         return "";
     }
@@ -360,6 +432,7 @@ Singleton {
         case "gpu/vram":
             return I18n.tr("VRAM", "GPU video memory");
         case "gpu/power":
+        case "power/power":
             return I18n.tr("Power", "battery stat label, charge or discharge rate in watts", true);
         case "disk/read":
             return I18n.tr("Disk read", "disk read rate");
@@ -409,7 +482,8 @@ Singleton {
                 memory: "developer_board",
                 gpu: "gpu",
                 disk: "storage",
-                net: "network_check"
+                net: "network_check",
+                power: "bolt"
             })[type] ?? "";
     }
 
@@ -478,6 +552,12 @@ Singleton {
                 const n = (DgopService.netRates ?? []).find(r => r.iface === p.id);
                 return (id === "down" ? n?.rxRate : n?.txRate) ?? null;
             }
+        case "power":
+            if (p.id || id !== "power" || !hasPower)
+                return null;
+            if (!BatteryService.usePreferred && DgopService.powerAvailable && DgopService.powerWatts !== null)
+                return DgopService.powerWatts;
+            return powerFallbackWatts();
         }
         return null;
     }
@@ -544,6 +624,15 @@ Singleton {
                     valueTooltip: valueLabel("disk", "read") + ": " + Format.formatRateOr(r, "—") + "\n" + valueLabel("disk", "write") + ": " + Format.formatRateOr(w, "—"),
                     values: DgopService.history(e.key, "read"),
                     secondaryValues: DgopService.history(e.key, "write")
+                };
+            }
+        case "power":
+            {
+                const w = read("power", "power");
+                const plugged = powerPluggedIn() && !powerDischarging() && !powerCharging();
+                return {
+                    value: plugged ? I18n.tr("Plugged in", "battery status") : w === null ? "—" : (powerCharging() ? "+" : "") + SysmonCatalog.formatValue("power", w),
+                    values: DgopService.history("power", "power")
                 };
             }
         default:

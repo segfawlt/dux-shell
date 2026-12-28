@@ -21,6 +21,7 @@ DPopout {
     content: Component {
         BatteryPopoutContent {
             active: root.shouldBeVisible
+            widgetId: root.sourceRegistration?.widgetId || "battery"
             origin: root.sourceRegistration?.context ?? null
             barId: root.sourceRegistration?.context?.barId ?? root.storedBarConfig?.id ?? ""
             onDismissRequested: root.close()

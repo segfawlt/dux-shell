@@ -55,8 +55,9 @@ Grid {
     Accessible.ignored: true
 
     DeviceIcon {
-        visible: !!root.value.icon && !(root.glyph && root.style === "ring")
-        name: root.value.icon ?? ""
+        readonly property string iconName: (root.vertical && root.value.vicon) || root.value.icon || ""
+        visible: !!iconName && !(root.glyph && root.style === "ring")
+        name: iconName
         size: root.value.main ? root.iconSize : root.iconSize - Theme.spacingXS
         color: root.value.main || root.value.level > 0 ? root.tone : Theme.surfaceVariantText
     }
@@ -208,9 +209,10 @@ Grid {
     }
 
     NumericText {
-        visible: !(root.glyph && root.style === "meter" && !root.vertical)
+        readonly property string valueText: (root.vertical ? root.value.vtext : root.value.text) ?? ""
+        visible: valueText !== "" && !(root.glyph && root.style === "meter" && !root.vertical)
         width: root.vertical ? root.thickness : reservedWidth
-        text: (root.vertical ? root.value.vtext : root.value.text) ?? ""
+        text: valueText
         reserveText: root.vertical ? "" : root.value.reserve ?? ""
         // A rate sits against its arrow; the reserved slack goes after it.
         horizontalAlignment: !root.vertical && root.value.dir ? Text.AlignLeft : Text.AlignHCenter

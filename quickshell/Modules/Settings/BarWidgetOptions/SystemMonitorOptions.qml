@@ -87,6 +87,7 @@ Column {
         }
 
         SettingsButtonGroupRow {
+            visible: root.metrics.length === 0 || root.metrics.some(m => m.on !== false && SysmonCatalog.typeOf(m.device) !== "power")
             resetStore: root.page
             resetKeys: ["popout"]
             text: I18n.tr("Popout", "bar system monitor widget option: what opens when it is clicked")

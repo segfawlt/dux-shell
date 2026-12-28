@@ -792,6 +792,14 @@ Item {
         return loaderName ? PopoutService[loaderName] : null;
     }
 
+    function _loaderForHit(hit, gx, gy) {
+        if (!hit)
+            return null;
+        if (typeof hit.widgetItem?.popoutLoaderForRow === "function")
+            return hit.widgetItem.popoutLoaderForRow(_rowAtGlobalPoint(hit.widgetItem, gx, gy));
+        return _loaderForWidgetId(hit.widgetId);
+    }
+
     function openHoverPopoutForHit(hit) {
         if (!hit?.widgetItem)
             return false;
@@ -802,10 +810,8 @@ Item {
                 return false;
             return !!widgetItem.openHoverAtGlobalPoint(hit.globalX, hit.globalY);
         }
-        if (typeof widgetItem.triggerHoverPopout === "function") {
-            widgetItem.triggerHoverPopout(hit.widgetId, _rowAtGlobalPoint(widgetItem, hit.globalX, hit.globalY));
-            return true;
-        }
+        if (typeof widgetItem.triggerHoverPopout === "function")
+            return widgetItem.triggerHoverPopout(hit.widgetId, _rowAtGlobalPoint(widgetItem, hit.globalX, hit.globalY)) !== false;
         if (hit.widgetId === "notepadButton")
             return openNotepadHover(widgetItem);
 
@@ -941,7 +947,7 @@ Item {
         const active = PopoutManager.getActivePopout(barWindow?.screen);
         if (!active || !hit)
             return false;
-        const loader = _loaderForWidgetId(hit.widgetId);
+        const loader = _loaderForHit(hit, _lastHoverGlobalX, _lastHoverGlobalY);
         if (!loader)
             return false;
         return barContent.resolvePopoutFromLoader(loader) === active;
@@ -964,7 +970,7 @@ Item {
         }
 
         const activePopout = PopoutManager.getActivePopout(barWindow?.screen);
-        const targetLoader = _loaderForWidgetId(hit.widgetId);
+        const targetLoader = _loaderForHit(hit, _lastHoverGlobalX, _lastHoverGlobalY);
         const targetPopout = barContent.resolvePopoutFromLoader(targetLoader);
 
         const managerOwnsTransition = !!(activePopout && targetPopout);

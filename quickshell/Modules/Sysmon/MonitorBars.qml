@@ -137,14 +137,6 @@ Item {
         font.weight: Theme.fontWeightMedium
     }
 
-    MonitorText {
-        id: idleProbe
-        visible: false
-        text: root.idleText
-        font.pixelSize: root.zoomed.fontSizeMedium
-        font.weight: Theme.fontWeightMedium
-    }
-
     component Track: MonitorTrack {
         required property BarLine owner
 
@@ -192,7 +184,7 @@ Item {
         text: owner.valueText
         font.pixelSize: shortProbe.font.pixelSize
         font.weight: Theme.fontWeightMedium
-        color: owner.asleep ? root.mutedColor : root.contentColor
+        color: owner.asleep && owner.row.idleMuted !== false ? root.mutedColor : root.contentColor
     }
 
     component BarLine: Item {
@@ -205,7 +197,7 @@ Item {
         readonly property bool asleep: row.asleep === true
         readonly property color color: MonitorMetrics.levelColor(entry?.level, root.accentColor)
         readonly property real fraction: asleep ? 0 : Math.min(Math.max(entry.fraction ?? 0, 0), 1)
-        readonly property string valueText: asleep ? root.idleText : root.shortValues ? (entry.shortText ?? entry.text ?? "—") : (entry.text ?? "—")
+        readonly property string valueText: asleep ? (row.idleText || root.idleText) : root.shortValues ? (entry.shortText ?? entry.text ?? "—") : (entry.text ?? "—")
 
         implicitWidth: root.vertical ? root.columnWidth : horizontalLine.implicitWidth
         implicitHeight: root.vertical ? root.columnHeight : root.lineHeight
@@ -333,7 +325,7 @@ Item {
             Item {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.fillHeight: true
-                implicitWidth: Math.max(columns.implicitWidth, group.row.asleep ? idleProbe.implicitWidth : 0)
+                implicitWidth: Math.max(columns.implicitWidth, group.row.asleep ? Math.ceil(DCommon.Fonts.textWidth(shortProbe.font, group.row.idleText || root.idleText)) : 0)
                 implicitHeight: root.columnHeight
 
                 Row {

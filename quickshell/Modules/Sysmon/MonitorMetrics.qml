@@ -55,14 +55,14 @@ Singleton {
             "pct": "100%",
             "temp": "100°",
             "clock": "0.0 GHz",
-            "power": "000 W",
+            "power": "+000 W",
             "rate": "1000.0 MB/s"
         })
     readonly property var shortValueSamples: ({
             "pct": "100%",
             "temp": "100°",
             "clock": "0.0",
-            "power": "000 W",
+            "power": "+000 W",
             "rate": "999M"
         })
 

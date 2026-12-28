@@ -36,7 +36,13 @@ BasePill {
         });
     })
     readonly property var rows: source.rows
-    readonly property bool hasNet: shownMetrics.some(m => SysmonCatalog.typeOf(m.device) === "net")
+    readonly property bool hidesIdleNet: shownMetrics.some(m => SysmonCatalog.typeOf(m.device) === "net" && m.hideIdle === true)
+    readonly property bool hidesAcPower: shownMetrics.some(m => SysmonCatalog.typeOf(m.device) === "power" && m.acMode === "hide")
+    readonly property bool canHideIdle: hidesIdleNet || hidesAcPower
+    readonly property bool powerPluggedIn: hidesAcPower && SysmonService.powerPluggedIn()
+    readonly property bool powerDischarging: hidesAcPower && SysmonService.powerDischarging()
+    readonly property bool acHideDormant: !editingBar && hidesAcPower && powerPluggedIn && !powerDischarging && BatteryService.batteryAvailable && BatteryService.isPluggedIn
+    readonly property var activeMetrics: acHideDormant ? shownMetrics.filter(m => !(SysmonCatalog.typeOf(m.device) === "power" && m.acMode === "hide")) : shownMetrics
     // Rebuilt once per sample, not by a binding: its inputs are DgopService properties a sample assigns one by one.
     property var groups: []
     readonly property string idleText: I18n.tr("Idle", "device state")
@@ -62,11 +68,6 @@ BasePill {
                 widest = Math.max(widest, DCommon.Fonts.textWidth(font, reserveText(m, id, true).replace(/\d/g, digit)));
         }
         return widest > widgetThickness ? Math.max(Theme.fontSizeSmall / 2, Math.floor(textSize * widgetThickness / widest)) : textSize;
-    }
-    // The asleep word is wider than any number in some languages, so only that item shrinks to fit.
-    readonly property real idleSize: {
-        const width = DCommon.Fonts.textWidth(sizeProbe.font, idleText);
-        return width > widgetThickness ? Math.max(Theme.fontSizeSmall / 2, Math.floor(textSize * widgetThickness / width)) : textSize;
     }
     readonly property color accent: colorMode === "custom" ? Theme.safeColor(option("customColor"), Theme.widgetIconColor) : colorMode === "default" ? Theme.widgetIconColor : Theme.roleColor(colorMode)
 
@@ -128,9 +129,14 @@ BasePill {
             ];
             return;
         }
-        // With every row idle the widget leaves the bar showing those rows' own near-zero rates, not an empty pill.
+        // With every row idle the widget leaves the bar showing those rows' own idle state, not an empty pill.
         const all = shownMetrics.map((m, i) => {
-            const r = rows[i] ?? null;
+            const r = dormantPower(m) ? {
+                asleep: true,
+                idleText: I18n.tr("Plugged in", "battery status"),
+                idleIcon: "power",
+                idleMuted: false
+            } : (rows.find(row => row.metric === m) ?? null);
             return {
                 index: i,
                 items: buildItems(m, r),
@@ -170,8 +176,16 @@ BasePill {
         return SysmonCatalog.typeOf(m.device);
     }
 
+    function dormantPower(m) {
+        return acHideDormant && typeOf(m) === "power" && m.acMode === "hide";
+    }
+
     function idleHidden(m) {
-        return m.hideIdle === true && typeOf(m) === "net" && widgetData?.enabled !== false && Math.max(SysmonService.read(m.device, "down") ?? 0, SysmonService.read(m.device, "up") ?? 0) < 1024;
+        if (widgetData?.enabled === false)
+            return false;
+        if (typeOf(m) === "power" && m.acMode === "hide")
+            return powerPluggedIn && !powerDischarging;
+        return m.hideIdle === true && typeOf(m) === "net" && Math.max(SysmonService.read(m.device, "down") ?? 0, SysmonService.read(m.device, "up") ?? 0) < 1024;
     }
 
     function hasTwin(m) {
@@ -191,8 +205,8 @@ BasePill {
     function rowTooltip(m, r) {
         const name = m.mount || (r && !r.missing ? SysmonService.device(m.device)?.name : "") || SysmonService.typeName(typeOf(m));
         if (r?.asleep)
-            return name + " · " + idleText;
-        return [name].concat((r?.values ?? []).map(v => v.label + " " + wideText(m, v))).join(" · ");
+            return name + " · " + (r.idleText || idleText);
+        return [name].concat((r?.values ?? []).map(v => (v.label === name ? "" : v.label + " ") + wideText(m, v))).join(" · ");
     }
 
     function showsSize(m, id) {
@@ -268,7 +282,7 @@ BasePill {
                 return diskText(m, true) || String(Math.round(v.value));
             return narrowSize(sizeText(m, v)) || String(Math.round(v.value));
         case "power":
-            return Math.round(v.value) + "W";
+            return (v.signed > 0 ? "+" : "") + Math.round(v.value) + "W";
         }
         return v.shortText;
     }
@@ -276,11 +290,12 @@ BasePill {
     readonly property var twoDigitSamples: ({
             "pct": "88%",
             "temp": "88°",
+            "power": "+8.8 W",
             "rate": "88.8 MB/s"
         })
 
     function twoDigitReserve(m, kind) {
-        return kind === "temp" || kind === "rate" || (kind === "pct" && typeOf(m) === "memory");
+        return kind === "temp" || kind === "rate" || (kind === "pct" && typeOf(m) === "memory") || (kind === "power" && typeOf(m) === "power");
     }
 
     // The widest text a value formats to, so the pill keeps its width as numbers change. The narrow form is the vertical text.
@@ -298,24 +313,31 @@ BasePill {
         const sample = MonitorMetrics.reserveFor(kind, narrow);
         if (!narrow)
             return twoDigitReserve(m, kind) ? twoDigitSamples[kind] : sample;
-        return kind === "pct" ? sample.replace("%", "") : kind === "power" ? sample.replace(/\s+/g, "") : sample;
+        if (kind === "power")
+            return typeOf(m) === "power" ? "+888W" : "000W";
+        return kind === "pct" ? sample.replace("%", "") : sample;
     }
 
     function buildItems(m, r) {
-        const idle = idleText;
-        if (r?.asleep)
+        const showIcon = labelMode === "icon" || labelMode === "both";
+        if (r?.asleep) {
+            const statusText = r.idleText || idleText;
+            const statusWidth = DCommon.Fonts.textWidth(sizeProbe.font, statusText);
+            const statusSize = statusWidth > widgetThickness ? Math.max(Theme.fontSizeSmall / 2, Math.floor(textSize * widgetThickness / statusWidth)) : textSize;
             return [
                 {
                     main: true,
                     plain: true,
-                    muted: true,
-                    icon: "bedtime",
-                    text: idle,
-                    vtext: idle,
-                    vsize: Math.min(numberSize, idleSize),
-                    reserve: reserveText(m, m.vals?.[0], false)
+                    muted: r.idleMuted !== false,
+                    icon: r.idleIcon ? (showIcon ? r.idleIcon : "") : "bedtime",
+                    vicon: r.idleIcon || "",
+                    text: statusText,
+                    vtext: r.idleIcon ? "" : statusText,
+                    vsize: Math.min(numberSize, statusSize),
+                    reserve: r.idleIcon ? "" : reserveText(m, m.vals?.[0], false)
                 }
             ];
+        }
         if (!r || r.missing)
             return [
                 {
@@ -327,7 +349,6 @@ BasePill {
                     reserve: reserveText(m, m.vals?.[0], false)
                 }
             ];
-        const showIcon = labelMode === "icon" || labelMode === "both";
         const out = [];
         r.values.forEach((v, i) => {
             if (i > 0 && v.value === null)
@@ -380,6 +401,9 @@ BasePill {
     onLabelModeChanged: Qt.callLater(rebuildGroups)
     onStyleChanged: Qt.callLater(rebuildGroups)
     onHostDevicesChanged: Qt.callLater(rebuildGroups)
+    onPowerPluggedInChanged: Qt.callLater(rebuildGroups)
+    onPowerDischargingChanged: Qt.callLater(rebuildGroups)
+    onAcHideDormantChanged: Qt.callLater(rebuildGroups)
 
     onIdleTextChanged: Qt.callLater(rebuildGroups)
 
@@ -387,30 +411,37 @@ BasePill {
     splitJoined: BarMetrics.widgetStyle(barConfig) === "segments"
     splitGap: splitJoined ? BarMetrics.segmentGap : BarMetrics.pillGap
     splitBlurPerSegment: true
+    enableBackgroundHover: !root.hiddenByIdle && root.groups.length > 0
+    enableCursor: !root.hiddenByIdle && root.groups.length > 0
 
     width: isVerticalOrientation ? barThickness : visualWidth
     height: isVerticalOrientation ? visualHeight : barThickness
 
     Accessible.role: Accessible.Button
     Accessible.name: groups.map(g => g.tooltip).join(", ")
-    Accessible.onPressAction: root.activated(groups[0]?.index ?? 0)
+    Accessible.onPressAction: if (!root.hiddenByIdle && groups.length > 0) root.activated(groups[0].index)
 
     Behavior on width {
-        enabled: root.hasNet
+        enabled: root.canHideIdle
         DCommon.DAnim {}
     }
 
     Behavior on height {
-        enabled: root.hasNet
+        enabled: root.canHideIdle
         DCommon.DAnim {}
     }
 
     SysmonSource {
         id: source
-        metrics: root.shownMetrics
+        metrics: root.activeMetrics
         charts: root.style === "graph" ? "all" : "none"
         rangeSeconds: 60
-        active: root.settled && root.surfaceLive && (root.hiddenByIdle || root.visible) && (root.Window.window?.visible ?? false)
+        active: root.settled && root.surfaceLive && root.activeMetrics.length > 0 && (root.visible || (root.hiddenByIdle && (root.hidesIdleNet || (root.hidesAcPower && !root.acHideDormant)))) && (root.Window.window?.visible ?? false)
+    }
+
+    Ref {
+        service: BatteryService
+        active: root.settled && root.surfaceLive && root.acHideDormant && (!DgopService.isModuleAvailable("power") || BatteryService.usePreferred) && BatteryService.batteryAvailable && (root.Window.window?.visible ?? false)
     }
 
     content: Component {
@@ -547,7 +578,7 @@ BasePill {
         id: tooltip
         pill: root
         anchorItem: clickArea
-        blocked: root.barConfig?.hoverPopouts ?? false
+        blocked: (root.barConfig?.hoverPopouts ?? false) || root.hiddenByIdle
         text: root.tooltipText
     }
 
@@ -557,10 +588,13 @@ BasePill {
         y: -root.topMargin
         width: root.width + root.leftMargin + root.rightMargin
         height: root.height + root.topMargin + root.bottomMargin
-        cursorShape: Qt.PointingHandCursor
+        enabled: true
+        cursorShape: !root.hiddenByIdle && root.groups.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
         acceptedButtons: Qt.LeftButton
 
         onPressed: mouse => {
+            if (root.hiddenByIdle || root.groups.length === 0)
+                return;
             tooltip.suppress();
             root.triggerRipple(this, mouse.x, mouse.y);
             const p = mapToItem(root, mouse.x, mouse.y);
