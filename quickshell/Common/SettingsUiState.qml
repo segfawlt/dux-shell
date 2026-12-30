@@ -190,12 +190,12 @@ Singleton {
     property string selectedFirewallRuleId: ""
     property string selectedFirewallRuleTitle: ""
 
-    // The dot has its own page, so bar selection never lands on it.
+    // Companions (dot, pop-up island) have their own pages, so bar selection never lands on them.
     function normalizeSelectedBar() {
         const config = SettingsData.getBarConfig(selectedBarId);
-        if (config && !SettingsData.isDotBarConfig(config))
+        if (config && !SettingsData.isCompanionIslandConfig(config))
             return;
-        selectedBarId = SettingsData.barConfigs.find(cfg => !SettingsData.isDotBarConfig(cfg))?.id ?? "default";
+        selectedBarId = SettingsData.barConfigs.find(cfg => !SettingsData.isCompanionIslandConfig(cfg))?.id ?? "default";
     }
 
     Connections {

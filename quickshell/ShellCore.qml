@@ -154,9 +154,25 @@ Item {
         }
     }
 
+    property bool islandLoaderActive: SettingsData.dankIslandEnabled
+    readonly property bool dankIslandWanted: SettingsData.dankIslandEnabled
+    onDankIslandWantedChanged: {
+        if (root.dankIslandWanted) {
+            islandUnloadAction.cancel();
+            root.islandLoaderActive = true;
+            return;
+        }
+        islandUnloadAction.schedule();
+    }
+
+    DeferredAction {
+        id: islandUnloadAction
+        onTriggered: root.islandLoaderActive = SettingsData.dankIslandEnabled
+    }
+
     Loader {
         id: islandLoader
-        active: SettingsData.dankIslandEnabled
+        active: root.islandLoaderActive
         asynchronous: false
         source: "Modules/DIsland/DIsland.qml"
     }

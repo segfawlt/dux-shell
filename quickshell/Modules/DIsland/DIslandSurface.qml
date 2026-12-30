@@ -9,6 +9,7 @@ import qs.Modules.DIsland.Activities
 import qs.Services
 import qs.Widgets
 import "../../Common/IslandActivities.js" as Activities
+import "../../Common/IslandGoodies.js" as Goodies
 
 Item {
     id: root
@@ -18,6 +19,7 @@ Item {
     required property var systemModel
     required property var notificationModel
     required property var launcherController
+    property var barBody: null
     property var launcherTransientSurfaceTracker: null
     property var effectiveScreen: null
     property bool reducedMotion: false
@@ -28,11 +30,13 @@ Item {
     property real hostOriginY: 0
     property string palette: "default"
     property bool highContrast: false
+    property bool borderEnabled: true
     property real transparency: 1
     property color surfaceBase: Theme.hostSurface
     property string requestedWindow: ""
     property string requestedScreenshotMode: ""
     property bool freeMode: false
+    property bool popupClipFade: false
     property bool anchorSnaps: false
     property point anchor
     // Velocity the next applyTarget seeds the spring with; a released drag flings from it.
@@ -106,7 +110,8 @@ Item {
         }
     }
     readonly property bool mediaAccentActive: root.mediaAccentWanted && (mediaAccentLoader.item?.active ?? false)
-    readonly property color surfaceForeground: root.ownColor ? root.controller.roleForeground(root.surfaceRole) : root.mediaAccentActive ? mediaAccentLoader.item.foreground : Theme.surfaceText
+    readonly property bool ownColorVisible: root.ownColor && (!root.chromeless || (root.compactBackground && root.morphProgress < 0.5))
+    readonly property color surfaceForeground: root.ownColorVisible ? root.controller.roleForeground(root.surfaceRole) : root.mediaAccentActive ? mediaAccentLoader.item.foreground : Theme.surfaceText
     readonly property color activityForeground: !root.highContrast && root.activityColors && root.liveActivity?.foreground ? root.controller.roleForeground(root.liveActivity.foreground) : root.surfaceForeground
     readonly property color effectiveSurfaceColor: {
         if (root.ownColor)
@@ -114,6 +119,15 @@ Item {
         if (root.mediaAccentActive)
             return Theme.withAlpha(mediaAccentLoader.item.fill, root.islandOpacity);
         return root.embedded ? root.bandColor : root.highContrast ? Theme.highContrastSurface : Theme.withAlpha(root.surfaceColor, root.islandOpacity);
+    }
+    property color animatedSurfaceColor: root.effectiveSurfaceColor
+    Behavior on animatedSurfaceColor {
+        enabled: !root.reducedMotion
+        ColorAnimation {
+            duration: Theme.expressiveDurations.expressiveFastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.expressiveCurves.expressiveFastEffects
+        }
     }
     readonly property real surfaceOpacity: root.effectiveSurfaceColor.a
     readonly property bool shadowEnabled: !root.chromeless && root.surfaceOpacity > 0 && Theme.elevationEnabled && SettingsData.barElevationEnabled
@@ -129,6 +143,171 @@ Item {
             return Theme.warning;
         return "transparent";
     }
+    readonly property real effectiveBorderWidth: {
+        if (root.embedded || root.chromeless)
+            return 0;
+        if (root.notificationAccentColor !== "transparent")
+            return 1.5;
+        if (root.highContrast)
+            return 2;
+        if (!root.borderEnabled)
+            return 0;
+        return Math.max(Theme.layerOutlineWidth, BlurService.standaloneBorderWidth);
+    }
+    readonly property color effectiveBorderColor: {
+        if (root.embedded || root.chromeless)
+            return "transparent";
+        if (root.notificationAccentColor !== "transparent")
+            return root.notificationAccentColor;
+        if (root.highContrast)
+            return Theme.outlineStrong;
+        if (!root.borderEnabled)
+            return "transparent";
+        if (!root.controller.expanded) {
+            if (root.surfaceRole === "error")
+                return Theme.withAlpha(Theme.error, 0.65);
+            if (root.surfaceRole === "warning")
+                return Theme.withAlpha(Theme.warning, 0.65);
+            if (root.mediaAccentActive)
+                return Theme.withAlpha(mediaAccentLoader.item.foreground, 0.3);
+            if (root.controller.pointerInside)
+                return Theme.outlineButton;
+        }
+        return BlurService.standaloneBorderColor;
+    }
+
+    readonly property bool detachedPodsActive: root.controller.detachedPodsEnabled && !root.controller.dotMode
+    readonly property string detachedEntriesVersion: root.detachedPodsActive ? JSON.stringify(root.controller.stableActivities.map(e => [e.source, e.id, e.revision, e.position])) : ""
+    property var detachedPodOrder: ({
+            lead: [],
+            trail: []
+        })
+    property var detachedPodSnapshots: ({})
+    property var detachedPodSizes: ({})
+    property var _podHoverSet: ({})
+    readonly property bool anyPodHovered: Object.keys(root._podHoverSet).length > 0
+    property var frozenPodLayout: null
+    readonly property real podCross: root.notch && !root.isVertical ? Math.max(28, root.controller.compactFaceThickness - Theme.spacingXS) : root.controller.compactFaceThickness
+    readonly property real podCrossPos: {
+        if (!root.isVertical) {
+            const offset = root.notch ? Math.max(Theme.spacingXXS, (root.controller.compactFaceThickness - root.podCross) / 2) : root.controller.outerGap;
+            return root.farEdge ? root.crossExtent - offset - root.podCross : offset;
+        }
+        return root.farEdge ? root.crossExtent - root.controller.outerGap - root.podCross : root.controller.outerGap;
+    }
+    readonly property real detachedMainGap: Math.max(Theme.spacingS, root.notch ? root.joinRadius + Theme.spacingXS : Theme.spacingS)
+    readonly property var liveDetachedPodLayout: {
+        if (!root.detachedPodsActive)
+            return {
+                leadPositions: [],
+                leadTucked: [],
+                trailPositions: [],
+                trailTucked: [],
+                clusterStart: root.targetAlongPos,
+                clusterEnd: root.targetAlongPos + root.targetVisualAlong
+            };
+        const leadSizes = root.detachedPodOrder.lead.map(key => root.detachedPodSizes[key] ?? root.podCross);
+        const trailSizes = root.detachedPodOrder.trail.map(key => root.detachedPodSizes[key] ?? root.podCross);
+        return Goodies.layoutDetachedPods(root.targetAlongPos, root.targetVisualAlong, leadSizes, trailSizes, root.detachedMainGap, Theme.spacingXS, Theme.spacingS, Math.max(Theme.spacingS, root.alongExtent - Theme.spacingS));
+    }
+    readonly property var detachedPodLayout: root.controller.expanded && root.frozenPodLayout ? root.frozenPodLayout : root.liveDetachedPodLayout
+    readonly property real podLeadTrackOffset: root.controller.expanded ? 0 : Goodies.detachedPodOffset(false, root.currentAlongPos, root.currentVisualAlong, root.targetAlongPos, root.targetVisualAlong)
+    readonly property real podTrailTrackOffset: root.controller.expanded ? 0 : Goodies.detachedPodOffset(true, root.currentAlongPos, root.currentVisualAlong, root.targetAlongPos, root.targetVisualAlong)
+    readonly property bool hasVisibleDetachedPods: root.detachedPodsActive && !root.controller.expanded && (root.detachedPodOrder.lead.length > 0 || root.detachedPodOrder.trail.length > 0)
+    readonly property real clusterTargetStart: root.hasVisibleDetachedPods ? Math.min(root.targetAlongPos, root.liveDetachedPodLayout.clusterStart) : root.targetAlongPos
+    readonly property real clusterTargetEnd: root.hasVisibleDetachedPods ? Math.max(root.targetAlongPos + root.targetVisualAlong, root.liveDetachedPodLayout.clusterEnd) : root.targetAlongPos + root.targetVisualAlong
+    readonly property real clusterTargetSpan: Math.max(0, root.clusterTargetEnd - root.clusterTargetStart)
+    readonly property real clusterVisualStart: root.hasVisibleDetachedPods ? Math.min(root.currentAlongPos, root.liveDetachedPodLayout.leadPositions.length > 0 ? root.liveDetachedPodLayout.clusterStart + root.podLeadTrackOffset : root.currentAlongPos) : root.currentAlongPos
+    readonly property real clusterVisualEnd: root.hasVisibleDetachedPods ? Math.max(root.currentAlongPos + root.currentVisualAlong, root.liveDetachedPodLayout.trailPositions.length > 0 ? root.liveDetachedPodLayout.clusterEnd + root.podTrailTrackOffset : root.currentAlongPos + root.currentVisualAlong) : root.currentAlongPos + root.currentVisualAlong
+    readonly property real clusterVisualSpan: Math.max(0, root.clusterVisualEnd - root.clusterVisualStart)
+
+    function detachedPodIndexOf(key) {
+        for (let i = 0; i < detachedPodModel.count; i++) {
+            if (detachedPodModel.get(i).entryKey === key)
+                return i;
+        }
+        return -1;
+    }
+
+    function setPodHovered(key, hovered) {
+        const exists = key in root._podHoverSet;
+        if (hovered === exists)
+            return;
+        const next = Object.assign({}, root._podHoverSet);
+        if (hovered)
+            next[key] = true;
+        else
+            delete next[key];
+        root._podHoverSet = next;
+        root.updateFittsPointerInside();
+    }
+
+    function syncDetachedPods() {
+        const entries = root.detachedPodsActive ? root.controller.stableActivities : [];
+        const lead = [];
+        const trail = [];
+        const nextSnaps = Object.assign({}, root.detachedPodSnapshots);
+        let snapsChanged = false;
+        const keys = [];
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const key = Activities.identity(entry);
+            if (!nextSnaps[key] || nextSnaps[key].revision !== entry.revision) {
+                nextSnaps[key] = entry;
+                snapsChanged = true;
+            }
+            if (entry.position === "right")
+                trail.push(key);
+            else
+                lead.push(key);
+            keys.push(key);
+        }
+        if (snapsChanged)
+            root.detachedPodSnapshots = nextSnaps;
+        // Update order before mutating detachedPodModel so new delegates resolve their slot index on creation.
+        root.detachedPodOrder = {
+            lead: lead,
+            trail: trail
+        };
+        for (let j = 0; j < keys.length; j++) {
+            const key = keys[j];
+            if (root.detachedPodIndexOf(key) < 0)
+                detachedPodModel.append({
+                    entryKey: key
+                });
+        }
+    }
+
+    function updateDetachedPodSize(key, size) {
+        const next = Math.ceil(Math.max(root.podCross, Number(size) || 0));
+        if (root.detachedPodSizes[key] === next)
+            return;
+        const copy = Object.assign({}, root.detachedPodSizes);
+        copy[key] = next;
+        root.detachedPodSizes = copy;
+    }
+
+    function removeRetiredDetachedPod(key) {
+        if (root.detachedPodsActive && root.controller.stableActivities.some(entry => Activities.identity(entry) === key))
+            return;
+        const idx = root.detachedPodIndexOf(key);
+        if (idx >= 0)
+            detachedPodModel.remove(idx);
+        if (key in root.detachedPodSnapshots) {
+            const snaps = Object.assign({}, root.detachedPodSnapshots);
+            delete snaps[key];
+            root.detachedPodSnapshots = snaps;
+        }
+        if (key in root.detachedPodSizes) {
+            const copy = Object.assign({}, root.detachedPodSizes);
+            delete copy[key];
+            root.detachedPodSizes = copy;
+        }
+        root.setPodHovered(key, false);
+    }
+
+    onDetachedEntriesVersionChanged: root.syncDetachedPods()
+    onDetachedPodsActiveChanged: root.syncDetachedPods()
 
     signal scrollWheel(var wheel)
 
@@ -143,12 +322,16 @@ Item {
             motionStartBounds = Qt.rect(currentVisualX, currentVisualY, currentVisualWidth, currentVisualHeight);
             return;
         }
+        if (!controller.expanded)
+            root.frozenPodLayout = null;
         controller.releaseIdleVisuals();
     }
     readonly property real springTimeConstantMs: motion.timeConstantMs
     property real trackedCrossExtent: 0
     property real fadeCompactCross: 48
     property real fadeExpandedCross: 352
+    property bool wasExpanded: false
+    property bool holdMorphExpanded: false
     property rect motionStartBounds: Qt.rect(0, 0, 0, 0)
     readonly property bool isVertical: root.controller.isVertical
     readonly property bool farEdge: root.controller.edge === "bottom" || root.controller.edge === "right"
@@ -178,6 +361,8 @@ Item {
     readonly property real targetVisualHeight: motion.targetHeight
     readonly property real targetVisualAlong: isVertical ? motion.targetHeight : motion.targetWidth
     readonly property real morphProgress: {
+        if (root.holdMorphExpanded)
+            return 1;
         const span = fadeExpandedCross - fadeCompactCross;
         if (Math.abs(span) < 1)
             return controller.expanded ? 1 : 0;
@@ -236,6 +421,9 @@ Item {
             case "colorPicker":
                 PopoutService.showColorPicker();
                 break;
+            case "notepad":
+                PopoutService.openNotepadPopout();
+                break;
             case "screenshot":
                 if (root.requestedScreenshotMode) {
                     const mode = root.requestedScreenshotMode;
@@ -276,11 +464,21 @@ Item {
     function resolveTarget(target) {
         if (root.embedded && !root.freeMode) {
             const inset = target.sheet ? root.nearInset : 0;
-            return Object.assign({}, target, {
+            const overhang = !target.sheet ? Math.max(0, root.descriptorCross(target) - root.nearInset) : 0;
+            const result = Object.assign({}, target, {
                 "offsetAlong": root.clampAnchored(target.offsetAlong + root.anchorAlong, root.descriptorAlong(target)),
                 "width": target.width + (root.isVertical ? inset : 0),
                 "height": target.height + (root.isVertical ? 0 : inset)
             });
+            if (overhang > 0.5) {
+                const farRadius = root.farEdge ? target.topLeftRadius : (root.isVertical ? target.topRightRadius : target.bottomLeftRadius);
+                const radii = root.controller.edgeRadii(0, Math.min(farRadius, overhang));
+                result.topLeftRadius = radii[0];
+                result.topRightRadius = radii[1];
+                result.bottomLeftRadius = radii[2];
+                result.bottomRightRadius = radii[3];
+            }
+            return result;
         }
         if (!root.freeMode) {
             if (target.centerOffsetX === undefined || root.isVertical)
@@ -297,21 +495,49 @@ Item {
         });
     }
 
+    readonly property real expandedContentInset: root.embedded && !root.freeMode ? root.nearInset : 0
+
     function applyTarget(seedVelocity) {
         root.targetPending = controller.expanded && !root.hostReady;
         if (root.targetPending)
             return;
-        if (controller.expanded)
+        const nextExpanded = controller.expanded;
+        if (nextExpanded && !root.wasExpanded) {
+            root.frozenPodLayout = root.liveDetachedPodLayout;
+            root.holdMorphExpanded = false;
+            fadeCompactCross = root.descriptorCross(root.resolveTarget(controller.compactTarget));
             fadeExpandedCross = root.descriptorCross(root.resolveTarget(controller.expandedTarget));
-        else
-            fadeCompactCross = root.descriptorCross(controller.compactTarget);
+        } else if (nextExpanded && root.wasExpanded) {
+            const prevProgress = root.morphProgress;
+            const nextCross = Math.max(fadeCompactCross + 1, root.descriptorCross(root.resolveTarget(controller.expandedTarget)));
+            if (prevProgress >= 0.95) {
+                root.holdMorphExpanded = true;
+            } else if (prevProgress > 0 && nextCross > fadeExpandedCross) {
+                // Keep morphProgress continuous when target height grows mid-open so faces never fade backward.
+                fadeCompactCross = (root.currentVisualCross - prevProgress * nextCross) / (1 - prevProgress);
+            }
+            fadeExpandedCross = nextCross;
+        } else if (!nextExpanded && root.wasExpanded) {
+            // Re-seed from the live visual cross before dropping the latch so collapse decays cleanly from 1.0 to 0.0.
+            fadeCompactCross = root.descriptorCross(root.resolveTarget(controller.compactTarget));
+            fadeExpandedCross = Math.max(fadeCompactCross + 1, root.currentVisualCross);
+            root.holdMorphExpanded = false;
+        } else {
+            root.frozenPodLayout = null;
+            root.holdMorphExpanded = false;
+            fadeCompactCross = root.descriptorCross(root.resolveTarget(controller.compactTarget));
+        }
+        root.wasExpanded = nextExpanded;
         if (motion.running)
             root.unionMotionStartBounds();
         const seed = seedVelocity ?? root.flingSeed;
         root.flingSeed = null;
         motion.setTarget(root.resolveTarget(controller.targetDescriptor), seed);
-        if (!motion.running)
+        if (!motion.running) {
+            if (!nextExpanded)
+                root.frozenPodLayout = null;
             root.controller.releaseIdleVisuals();
+        }
     }
 
     // Neighbours re-layout without animation, so a settled collapsed pill snaps with them; a size change or an open sheet springs.
@@ -358,7 +584,7 @@ Item {
         return true;
     }
 
-    function handleClick(button) {
+    function handleClick(button, modifiers) {
         SettingsData.recordBarInteraction(root.effectiveScreen, root.controller.barConfig?.id);
         if (button === Qt.MiddleButton) {
             if (root.compactMediaGestureActive && MprisController.activePlayer?.canTogglePlaying) {
@@ -371,6 +597,20 @@ Item {
             root.controller.toggleMediaFace();
         else if (root.controller.hoverExpandBlocked)
             root.controller.blockingPopoutDismissRequested();
+        else if ((modifiers & Qt.ShiftModifier) && !root.controller.expanded) {
+            if (root.controller.activeActivity === "home")
+                root.controller.openHomeDirect();
+            else if (root.controller.activeActivity === "media")
+                root.controller.requestActivity("media", true, true);
+            else if (root.controller.activeActivity === "notification")
+                root.controller.requestNotificationCenter(false);
+            else if (root.controller.activeActivity === "mediaplayback" && root.controller.mediaAvailable)
+                root.controller.requestActivity("media", true, true);
+            else if (root.controller.isSystemActivity(root.controller.activeActivity) && root.systemModel.controlCenterSection !== "")
+                root.controller.requestControlCenter(root.systemModel.controlCenterSection, false);
+            else
+                root.controller.requestToggle(true);
+        }
         else
             root.controller.requestToggle(true);
     }
@@ -381,7 +621,8 @@ Item {
 
     Component.onCompleted: {
         trackedCrossExtent = crossExtent;
-        fadeCompactCross = root.descriptorCross(controller.compactTarget);
+        wasExpanded = controller.expanded;
+        fadeCompactCross = root.descriptorCross(root.resolveTarget(controller.compactTarget));
         fadeExpandedCross = root.descriptorCross(root.resolveTarget(controller.expandedTarget));
         motion.snapTo(root.resolveTarget(controller.targetDescriptor));
     }
@@ -415,6 +656,10 @@ Item {
             root.requestedWindow = "";
             root.requestedScreenshotMode = "";
         }
+
+        function onWindowActionRequested(windowName, mode) {
+            root.openAfterCollapse(windowName, mode);
+        }
     }
 
     VectorSpringMotion {
@@ -428,6 +673,10 @@ Item {
 
     // Host and surface are band-sized when embedded; the sheet grows past them after the pill was hovered at rest.
     PointerOverflowMarker {}
+
+    ListModel {
+        id: detachedPodModel
+    }
 
     // Frozen start/target union so the Wayland mask is not rewritten every spring frame.
     Item {
@@ -448,18 +697,29 @@ Item {
             const span = Math.max(spanX, spanY, spanW, spanH);
             return Math.ceil(span * Math.exp(-Math.PI * zeta / Math.sqrt(1 - zeta * zeta)));
         }
+        readonly property real baseX: root.isVertical ? root.targetVisualX : root.clusterTargetStart
+        readonly property real baseY: root.isVertical ? root.clusterTargetStart : root.targetVisualY
+        readonly property real baseW: root.isVertical ? motion.targetWidth : root.clusterTargetSpan
+        readonly property real baseH: root.isVertical ? root.clusterTargetSpan : motion.targetHeight
+        readonly property real crossMin: root.hasVisibleDetachedPods ? Math.min(root.targetCrossPos, root.podCrossPos) : root.targetCrossPos
+        readonly property real crossMax: root.hasVisibleDetachedPods ? Math.max(root.targetCrossPos + (root.isVertical ? motion.targetWidth : motion.targetHeight), root.podCrossPos + root.podCross) : root.targetCrossPos + (root.isVertical ? motion.targetWidth : motion.targetHeight)
+        readonly property real envX: root.isVertical ? crossMin : baseX
+        readonly property real envY: root.isVertical ? baseY : crossMin
+        readonly property real envRight: root.isVertical ? crossMax : baseX + baseW
+        readonly property real envBottom: root.isVertical ? baseY + baseH : crossMax
 
         // Keep the grab inside the Wayland input region while it travels beyond either resize edge.
-        x: root.controller.panelResizing ? -root.hostOriginX : (motion.running ? Math.min(root.motionStartBounds.x, root.targetVisualX) : root.targetVisualX) - inputPadding
-        y: root.controller.panelResizing ? -root.hostOriginY : (motion.running ? Math.min(root.motionStartBounds.y, root.targetVisualY) : root.targetVisualY) - inputPadding
-        width: root.controller.panelResizing ? (root.effectiveScreen?.width ?? root.width) : (motion.running ? Math.max(root.motionStartBounds.x + root.motionStartBounds.width, root.targetVisualX + motion.targetWidth) : root.targetVisualX + motion.targetWidth) + inputPadding - x
-        height: root.controller.panelResizing ? (root.effectiveScreen?.height ?? root.height) : (motion.running ? Math.max(root.motionStartBounds.y + root.motionStartBounds.height, root.targetVisualY + motion.targetHeight) : root.targetVisualY + motion.targetHeight) + inputPadding - y
+        x: root.controller.panelResizing ? -root.hostOriginX : (motion.running ? Math.min(root.motionStartBounds.x, envX) : envX) - inputPadding
+        y: root.controller.panelResizing ? -root.hostOriginY : (motion.running ? Math.min(root.motionStartBounds.y, envY) : envY) - inputPadding
+        width: root.controller.dragPassthrough ? 0 : (root.controller.panelResizing ? (root.effectiveScreen?.width ?? root.width) : (motion.running ? Math.max(root.motionStartBounds.x + root.motionStartBounds.width, envRight) : envRight) + inputPadding - x)
+        height: root.controller.dragPassthrough ? 0 : (root.controller.panelResizing ? (root.effectiveScreen?.height ?? root.height) : (motion.running ? Math.max(root.motionStartBounds.y + root.motionStartBounds.height, envBottom) : envBottom) + inputPadding - y)
     }
 
     Loader {
         anchors.fill: island
         z: island.z - 1
         active: root.shadowEnabled && !root.embedded
+        opacity: island.popupClipOpacity
         sourceComponent: shadowComponent
     }
 
@@ -471,18 +731,17 @@ Item {
         y: root.currentVisualY
         width: root.currentVisualWidth
         height: root.currentVisualHeight
-        // Embedded, the band already paints the in-band strip; overhangFill draws the rest, so a translucent band never double-alphas.
-        color: root.embedded && !root.ownColor ? "transparent" : root.effectiveSurfaceColor
-        border.width: root.notificationAccentColor !== "transparent" ? 1.5 : root.embedded ? 0 : (root.highContrast ? 2 : (root.popupStyled && !root.notch ? BlurService.borderWidth : 0))
-        border.color: root.notificationAccentColor !== "transparent" ? root.notificationAccentColor : (root.highContrast ? Theme.outlineStrong : (root.popupStyled && !root.notch ? BlurService.borderColor : "transparent"))
-
-        Behavior on color {
-            ColorAnimation {
-                duration: root.reducedMotion ? 0 : Theme.expressiveDurations.expressiveFastEffects
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.expressiveFastEffects
-            }
+        readonly property real popupClipOpacity: {
+            if (!root.popupClipFade || !root.controller.popupMode || root.controller.popupShowing)
+                return 1;
+            const vis = root.isVertical ? (root.farEdge ? root.crossExtent - root.currentVisualX : root.currentVisualX + root.currentVisualWidth) : (root.farEdge ? root.crossExtent - root.currentVisualY : root.currentVisualY + root.currentVisualHeight);
+            return Math.max(0, Math.min(1, vis / Math.max(1, Theme.spacingL)));
         }
+        opacity: (root.controller.dragPassthrough ? 0.35 : 1) * island.popupClipOpacity
+        // Embedded, the band already paints the in-band strip; overhangFill draws the rest, so a translucent band never double-alphas.
+        color: root.chromeless || (root.embedded && !root.ownColor) ? "transparent" : root.animatedSurfaceColor
+        border.width: root.notch ? 0 : root.effectiveBorderWidth
+        border.color: root.notch ? "transparent" : root.effectiveBorderColor
 
         Behavior on border.color {
             ColorAnimation {
@@ -494,13 +753,42 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            visible: root.compactBackground && !root.ownColor && opacity > 0
+            anchors.margins: island.border.width
+            color: "transparent"
+            border.width: !root.notch && root.effectiveBorderWidth > 0 && !Theme.lightSurfaces ? Theme.dividerWidth : 0
+            border.color: Theme.withAlpha(Theme.surfaceText, 0.06)
+            topLeftRadius: Math.max(0, island.topLeftRadius - island.border.width)
+            topRightRadius: Math.max(0, island.topRightRadius - island.border.width)
+            bottomLeftRadius: Math.max(0, island.bottomLeftRadius - island.border.width)
+            bottomRightRadius: Math.max(0, island.bottomRightRadius - island.border.width)
+        }
+
+        Rectangle {
+            id: compactPillBg
+
+            anchors.fill: parent
+            visible: root.compactBackground && (!root.ownColor || root.chromeless) && opacity > 0
             opacity: 1 - root.morphProgress
-            color: root.compactBackgroundColor
+            color: root.chromeless && root.ownColor ? Theme.withAlpha(root.controller.roleFill(root.surfaceRole), root.islandOpacity) : root.compactBackgroundColor
+            border.width: root.borderEnabled ? Theme.dividerWidth : 0
+            border.color: root.notificationAccentColor !== "transparent" ? root.notificationAccentColor : (root.surfaceRole === "error" ? Theme.withAlpha(Theme.error, 0.55) : root.surfaceRole === "warning" ? Theme.withAlpha(Theme.warning, 0.5) : root.controller.pointerInside ? Theme.outlineButton : Theme.outlineVariant)
             topLeftRadius: parent.topLeftRadius
             topRightRadius: parent.topRightRadius
             bottomLeftRadius: parent.bottomLeftRadius
             bottomRightRadius: parent.bottomRightRadius
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: compactPillBg.border.width
+                visible: compactPillBg.border.width > 0 && !Theme.lightSurfaces
+                color: "transparent"
+                border.width: Theme.dividerWidth
+                border.color: Theme.withAlpha(Theme.surfaceText, 0.06)
+                topLeftRadius: Math.max(0, compactPillBg.topLeftRadius - compactPillBg.border.width)
+                topRightRadius: Math.max(0, compactPillBg.topRightRadius - compactPillBg.border.width)
+                bottomLeftRadius: Math.max(0, compactPillBg.bottomLeftRadius - compactPillBg.border.width)
+                bottomRightRadius: Math.max(0, compactPillBg.bottomRightRadius - compactPillBg.border.width)
+            }
         }
 
         MouseArea {
@@ -508,7 +796,7 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             onPressed: mouse => mouse.accepted = root.acceptsClick(mouse.button)
             enabled: !root.controller.expanded || !root.controller.activityOwnsBlankClicks
-            onClicked: mouse => root.handleClick(mouse.button)
+            onClicked: mouse => root.handleClick(mouse.button, mouse.modifiers)
             onWheel: wheel => {
                 if (root.controller.expanded) {
                     wheel.accepted = false;
@@ -518,6 +806,35 @@ Item {
                     return;
                 root.scrollWheel(wheel);
                 wheel.accepted = true;
+            }
+        }
+
+        DropArea {
+            anchors.fill: parent
+            enabled: !root.controller.inputSuspended && !root.controller.dragPassthrough && !(root.controller.expanded && root.controller.activeActivity === "clipboard")
+
+            onEntered: drag => {
+                if (!drag.hasUrls && !drag.hasText) {
+                    drag.accepted = false;
+                    return;
+                }
+                root.controller.shelfDragHovering = true;
+                if (!(root.controller.expanded && root.controller.pocketKind === "home"))
+                    root.controller.openPocket("home", { requestKeyboardFocus: false });
+            }
+
+            onExited: root.controller.shelfDragHovering = false
+
+            onDropped: drop => {
+                root.controller.shelfDragHovering = false;
+                const urls = [];
+                if (drop.hasUrls && drop.urls) {
+                    for (let i = 0; i < drop.urls.length; i++)
+                        urls.push(drop.urls[i].toString());
+                }
+                const text = drop.hasText ? String(drop.text || "") : "";
+                if (IslandBuiltinService.addShelfDrop(urls, text) > 0)
+                    drop.accept(Qt.CopyAction);
             }
         }
 
@@ -569,6 +886,7 @@ Item {
             powerMenuExpandedComponent: expandedPowerMenuComponent
             profilesCompactComponent: compactProfilesComponent
             profilesExpandedComponent: expandedProfilesComponent
+            pocketComponent: pocketFaceComponent
         }
 
         HoverHandler {
@@ -585,6 +903,7 @@ Item {
             PointHandler {
                 target: null
                 onActiveChanged: {
+                    root.controller.pocketInteractionHeld = active;
                     if (active)
                         root.controller.promoteHoverToActive();
                 }
@@ -594,7 +913,7 @@ Item {
 
     function updateFittsPointerInside() {
         const p = (islandHover.hovered ? islandHover : stripHover).point.scenePosition;
-        root.controller.updatePointerInside(islandHover.hovered || stripHover.hovered, p.x + root.controller.sectionOriginX, p.y + root.controller.sectionOriginY);
+        root.controller.updatePointerInside(islandHover.hovered || stripHover.hovered || root.anyPodHovered, p.x + root.controller.sectionOriginX, p.y + root.controller.sectionOriginY);
     }
 
     function updatePointer(p) {
@@ -630,7 +949,7 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             onPressed: mouse => mouse.accepted = root.acceptsClick(mouse.button)
-            onClicked: mouse => root.handleClick(mouse.button)
+            onClicked: mouse => root.handleClick(mouse.button, mouse.modifiers)
             onWheel: wheel => {
                 if (root.compactMediaGestureActive && root.controller.handleMediaWheel(wheel))
                     return;
@@ -643,8 +962,20 @@ Item {
     // crossExtent is the band here, so the overhang is how far the sheet has left the bar.
     readonly property real embeddedOverhang: !root.embedded || root.chromeless ? 0 : Math.max(0, root.farEdge ? -(root.isVertical ? root.currentVisualX : root.currentVisualY) : (root.isVertical ? root.currentVisualX + root.currentVisualWidth : root.currentVisualY + root.currentVisualHeight) - root.crossExtent)
     readonly property real joinRadius: root.notch ? root.notchRadius : Math.min(Theme.connectedCornerRadius, root.embeddedOverhang)
-    // Depth is capped so the flare never passes the pill's far corner; the slider still drives the along radius.
-    readonly property real joinCrossRadius: root.notch ? Math.max(0, Math.min(root.joinRadius, root.controller.compactFaceThickness - Math.min(root.controller.compactFaceThickness / 2, root.controller.pillRadius))) : root.joinRadius
+    // Clamp flare depth against the live body size too so GothCorner stays locked to NotchContourOutline during spring undershoot.
+    readonly property real joinCrossRadius: {
+        if (!root.notch)
+            return root.joinRadius;
+        const bodyFarCorner = root.isVertical
+            ? Math.max(root.farEdge ? island.topLeftRadius : island.topRightRadius, root.farEdge ? island.bottomLeftRadius : island.bottomRightRadius)
+            : Math.max(root.farEdge ? island.topLeftRadius : island.bottomLeftRadius, root.farEdge ? island.topRightRadius : island.bottomRightRadius);
+        const bodyCross = root.isVertical ? island.width : island.height;
+        const visibleCross = root.isVertical ? (root.farEdge ? root.crossExtent - island.x : island.x + island.width) : (root.farEdge ? root.crossExtent - island.y : island.y + island.height);
+        if (root.controller.popupMode && Math.abs(visibleCross - bodyCross) > 0.5)
+            return 0;
+        const compactLimit = root.controller.compactFaceThickness - Math.min(root.controller.compactFaceThickness / 2, root.controller.pillRadius);
+        return Math.max(0, Math.min(root.joinRadius, compactLimit, bodyCross - bodyFarCorner, visibleCross - bodyFarCorner));
+    }
     // Where the join corners sit: the band's inner edge when embedded, the screen edge for a notch.
     readonly property real joinCross: root.notch === root.farEdge ? root.crossExtent : 0
     readonly property var joinCorners: joinChrome.item ? [joinChrome.item.leadingCorner, joinChrome.item.trailingCorner] : []
@@ -682,11 +1013,12 @@ Item {
                         id: overhang
 
                         motion: root.surfaceMotion
+                        visible: !root.ownColor
                         x: root.currentVisualX - overhangClip.x
                         y: root.currentVisualY - overhangClip.y
                         width: root.currentVisualWidth
                         height: root.currentVisualHeight
-                        color: root.effectiveSurfaceColor
+                        color: root.animatedSurfaceColor
                     }
                 }
             }
@@ -695,9 +1027,10 @@ Item {
                 id: leadingCorner
 
                 visible: root.joinRadius > 0 && root.joinCrossRadius > 0
+                opacity: island.opacity
                 radiusX: root.isVertical ? root.joinCrossRadius : root.joinRadius
                 radiusY: root.isVertical ? root.joinRadius : root.joinCrossRadius
-                color: root.effectiveSurfaceColor
+                color: root.animatedSurfaceColor
                 corner: root.isVertical ? (root.farEdge ? "topLeft" : "topRight") : (root.farEdge ? "topLeft" : "bottomLeft")
                 x: root.isVertical ? (root.farEdge ? root.joinCross - radiusX : root.joinCross) : root.currentVisualX - radiusX
                 y: root.isVertical ? root.currentVisualY - radiusY : (root.farEdge ? root.joinCross - radiusY : root.joinCross)
@@ -707,13 +1040,79 @@ Item {
                 id: trailingCorner
 
                 visible: root.joinRadius > 0 && root.joinCrossRadius > 0
+                opacity: island.opacity
                 radiusX: root.isVertical ? root.joinCrossRadius : root.joinRadius
                 radiusY: root.isVertical ? root.joinRadius : root.joinCrossRadius
-                color: root.effectiveSurfaceColor
+                color: root.animatedSurfaceColor
                 corner: root.isVertical ? (root.farEdge ? "bottomLeft" : "bottomRight") : (root.farEdge ? "topRight" : "bottomRight")
                 x: root.isVertical ? (root.farEdge ? root.joinCross - radiusX : root.joinCross) : root.currentVisualX + root.currentVisualWidth
                 y: root.isVertical ? root.currentVisualY + root.currentVisualHeight : (root.farEdge ? root.joinCross - radiusY : root.joinCross)
             }
+        }
+    }
+
+    Loader {
+        id: notchOutlineLoader
+
+        active: root.notch && root.effectiveBorderWidth > 0
+        opacity: island.opacity
+        z: island.z + 1
+        sourceComponent: NotchContourOutline {
+            edge: root.controller.edge
+            bodyWidth: island.width
+            bodyHeight: island.height
+            flareX: root.isVertical ? root.joinCrossRadius : root.joinRadius
+            flareY: root.isVertical ? root.joinRadius : root.joinCrossRadius
+            topLeftRadius: island.topLeftRadius
+            topRightRadius: island.topRightRadius
+            bottomLeftRadius: island.bottomLeftRadius
+            bottomRightRadius: island.bottomRightRadius
+            strokeColor: root.effectiveBorderColor
+            strokeWidth: root.effectiveBorderWidth
+            x: island.x + xOffset
+            y: island.y + yOffset
+        }
+    }
+
+    Repeater {
+        id: detachedPodsRepeater
+
+        model: detachedPodModel
+
+        delegate: IslandDetachedPod {
+            id: pod
+
+            readonly property var liveEntry: root.controller.stableActivities.find(e => Activities.identity(e) === pod.entryKey) ?? null
+            readonly property var resolvedEntry: pod.liveEntry ?? root.detachedPodSnapshots[pod.entryKey] ?? null
+            readonly property int leadIdx: root.detachedPodOrder.lead.indexOf(pod.entryKey)
+            readonly property int trailIdx: root.detachedPodOrder.trail.indexOf(pod.entryKey)
+            readonly property bool isTrail: pod.trailIdx >= 0 || (pod.leadIdx < 0 && pod.resolvedEntry?.position === "right")
+
+            z: island.z - 1
+            controller: root.controller
+            barBody: root.barBody
+            entry: pod.resolvedEntry
+            shown: root.detachedPodsActive && pod.liveEntry !== null
+            borderEnabled: root.borderEnabled
+            shadowEnabled: root.shadowEnabled && !root.embedded
+            shadowDirection: root.effectiveShadowDirection
+            baseSurfaceColor: root.effectiveSurfaceColor
+            defaultBorderColor: root.effectiveBorderColor
+            defaultForeground: root.surfaceForeground
+            podCross: root.podCross
+            crossPos: root.podCrossPos
+            morphProgress: root.morphProgress
+            reducedMotion: root.reducedMotion
+            trackOffset: pod.isTrail ? root.podTrailTrackOffset : root.podLeadTrackOffset
+            targetAlong: pod.isTrail ? (root.detachedPodLayout.trailPositions[pod.trailIdx] ?? root.targetAlongPos + root.targetVisualAlong) : (pod.leadIdx >= 0 ? (root.detachedPodLayout.leadPositions[pod.leadIdx] ?? root.targetAlongPos) : root.targetAlongPos)
+            tuckedAlong: pod.isTrail ? (root.detachedPodLayout.trailTucked[pod.trailIdx] ?? root.targetAlongPos + root.targetVisualAlong - pod.measuredAlong) : (pod.leadIdx >= 0 ? (root.detachedPodLayout.leadTucked[pod.leadIdx] ?? root.targetAlongPos) : root.targetAlongPos)
+
+            onIsPodHoveredChanged: root.setPodHovered(pod.entryKey, pod.isPodHovered)
+            onMeasuredAlongChanged: root.updateDetachedPodSize(pod.entryKey, pod.measuredAlong)
+            Component.onCompleted: {
+                root.updateDetachedPodSize(pod.entryKey, pod.measuredAlong);
+            }
+            onRetired: key => root.removeRetiredDetachedPod(key)
         }
     }
 
@@ -834,8 +1233,8 @@ Item {
             launcherController: root.launcherController
             transientSurfaceTracker: root.launcherTransientSurfaceTracker
             effectiveScreen: root.effectiveScreen
-            alignedX: root.targetScreenX
-            alignedY: root.targetScreenY + (root.controller.launcherExpandedTarget.faceInset ?? 0)
+            alignedX: root.targetScreenX + (root.isVertical && !root.farEdge ? root.expandedContentInset : 0)
+            alignedY: root.targetScreenY + (!root.isVertical && !root.farEdge ? root.expandedContentInset : 0) + (root.controller.launcherExpandedTarget.faceInset ?? 0)
         }
     }
 
@@ -859,10 +1258,10 @@ Item {
             onWindowRequested: windowName => root.openAfterCollapse(windowName)
             onScreenshotRequested: mode => root.openAfterCollapse("screenshot", mode)
             effectiveScreen: root.effectiveScreen
-            alignedX: root.targetScreenX
-            alignedY: root.targetScreenY + (root.controller.controlCenterExpandedTarget.faceInset ?? 0)
-            alignedWidth: root.targetVisualWidth
-            alignedHeight: root.targetVisualHeight - (root.controller.controlCenterExpandedTarget.faceInset ?? 0)
+            alignedX: root.targetScreenX + (root.isVertical && !root.farEdge ? root.expandedContentInset : 0)
+            alignedY: root.targetScreenY + (!root.isVertical && !root.farEdge ? root.expandedContentInset : 0) + (root.controller.controlCenterExpandedTarget.faceInset ?? 0)
+            alignedWidth: root.targetVisualWidth - (root.isVertical ? root.expandedContentInset : 0)
+            alignedHeight: root.targetVisualHeight - (!root.isVertical ? root.expandedContentInset : 0) - (root.controller.controlCenterExpandedTarget.faceInset ?? 0)
             resizeGeometry: root.resizeGeometry
         }
     }
@@ -1050,8 +1449,8 @@ Item {
             controller: root.controller
             transientSurfaceTracker: root.launcherTransientSurfaceTracker
             effectiveScreen: root.effectiveScreen
-            alignedX: root.targetScreenX
-            alignedY: root.targetScreenY + (root.controller.clipboardExpandedTarget.faceInset ?? 0)
+            alignedX: root.targetScreenX + (root.isVertical && !root.farEdge ? root.expandedContentInset : 0)
+            alignedY: root.targetScreenY + (!root.isVertical && !root.farEdge ? root.expandedContentInset : 0) + (root.controller.clipboardExpandedTarget.faceInset ?? 0)
         }
     }
 
@@ -1106,6 +1505,21 @@ Item {
             secondaryForeground: Theme.withAlpha(root.activityForeground, Theme.surfaceTextSecondary.a)
             bodyForeground: Theme.withAlpha(root.activityForeground, Theme.surfaceTextMedium.a)
             notificationModel: root.notificationModel
+        }
+    }
+
+    Component {
+        id: pocketFaceComponent
+
+        IslandPocketFace {
+            controller: root.controller
+            systemModel: root.systemModel
+            mediaModel: root.mediaModel
+            notificationModel: root.notificationModel
+            pocketKind: contentHost.displayedPocketKind
+            diveSection: contentHost.displayedPocketDiveSection
+            pocketEntry: contentHost.displayedPocketEntry
+            live: contentHost.pocketFaceOpacity > 0.001 && contentHost.displayedPocketKind !== ""
         }
     }
 }

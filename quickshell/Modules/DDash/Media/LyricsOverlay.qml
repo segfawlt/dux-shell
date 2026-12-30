@@ -16,6 +16,10 @@ FocusScope {
     property real radius: DashMetrics.mediaInnerRadius
     property color backgroundColor: DashMetrics.cardColor
     property bool following: true
+    property bool live: true
+    property bool pocketMode: false
+    property real pocketLeadFontSize: 0
+    property int pocketClockInterval: Timing.slowTick
     property real now: 0
     property int pushedItem: -1
     property bool animateFollow: false
@@ -44,11 +48,12 @@ FocusScope {
             return true;
         return sweep && item.group.parts.some(part => part.w.length > 0);
     }
+    readonly property bool clockActive: root.live && root.visible && (root.Window.window?.visible ?? false) && root.ready && root.synced && root.playing && root.needsClock
     readonly property bool userScrolling: transcript.isUserScrolling || transcript.dragging
     readonly property real shapeInset: Math.ceil(Math.min(radius, width / 2, height / 2) * (1 - Math.SQRT1_2))
     readonly property bool compact: content.height < Theme.listItemTwoLineHeight * 2
     readonly property real breakSize: Math.round(leadFontSize * DashMetrics.lyricsBreakIndicatorScale)
-    readonly property real leadFontSize: Math.round(Math.max(Theme.fontSizeXLarge, Math.min(Theme.fontSizeDisplay, transcript.height / DashMetrics.lyricsLeadHeightDivisor, transcript.width / DashMetrics.lyricsLeadWidthDivisor)))
+    readonly property real leadFontSize: root.pocketLeadFontSize > 0 ? root.pocketLeadFontSize : Math.round(Math.max(Theme.fontSizeXLarge, Math.min(Theme.fontSizeDisplay, transcript.height / DashMetrics.lyricsLeadHeightDivisor, transcript.width / DashMetrics.lyricsLeadWidthDivisor)))
     // The ends leave room for half a single row line, so scrolling stops with the first or last line centred.
     readonly property real endPadding: synced ? Math.max(0, transcript.height / 2 - (leadFontMetrics.lineHeight + Theme.spacingS * 2) / 2) : Theme.spacingS
     readonly property real edgeFade: Math.min(transcript.height * DashMetrics.lyricsEdgeFadeRatio, DashMetrics.lyricsEdgeFadeMax)
@@ -89,7 +94,7 @@ FocusScope {
     onHeightChanged: requestFollow(false)
     onLeadFontSizeChanged: requestFollow(false)
     onSampleTimeChanged: {
-        if (!clock.running)
+        if (!clock.running && !pocketClock.running)
             now = sampleTime;
     }
     onTrackKeyChanged: {
@@ -106,7 +111,7 @@ FocusScope {
     }
 
     LyricsSubscription {
-        active: root.visible && !root.lyrics
+        active: root.live && root.visible && !root.lyrics
     }
 
     Binding {
@@ -146,7 +151,7 @@ FocusScope {
     function followCurrent() {
         const animate = animateFollow && animationsEnabled && pushedItem >= 0;
         animateFollow = false;
-        if (!ready || !synced || !following || transcript.count === 0)
+        if (!visible || width <= 0 || height <= 0 || !ready || !synced || !following || transcript.count === 0)
             return;
         const centre = Math.max(0, centreItem);
         const jump = Math.abs(centre - pushedItem) > 1;
@@ -282,7 +287,17 @@ FocusScope {
 
     FrameAnimation {
         id: clock
-        running: root.visible && root.ready && root.synced && root.playing && root.needsClock
+        running: !root.pocketMode && root.clockActive
+        onTriggered: root.now = root.controller.shownTime()
+        onRunningChanged: root.now = root.controller.shownTime()
+    }
+
+    // Stage 2 sits inside the always-on bar window; cap pocket sweep so full-damage frames yield to the event loop.
+    Timer {
+        id: pocketClock
+        interval: root.pocketClockInterval
+        repeat: true
+        running: root.pocketMode && root.clockActive
         onTriggered: root.now = root.controller.shownTime()
         onRunningChanged: root.now = root.controller.shownTime()
     }
@@ -336,7 +351,7 @@ FocusScope {
     Item {
         id: content
         anchors.fill: parent
-        anchors.margins: Math.max(0, root.shapeInset - Theme.spacingM)
+        anchors.margins: root.pocketMode ? 0 : Math.max(0, root.shapeInset - Theme.spacingM)
 
         StyledText {
             id: heading
@@ -348,7 +363,7 @@ FocusScope {
             color: Theme.onSurfaceVariant
             font.pixelSize: Theme.fontSizeSmall
             horizontalAlignment: Text.AlignHCenter
-            visible: root.unsynced && !root.compact
+            visible: root.unsynced && !root.compact && !root.pocketMode
         }
 
         Item {
@@ -358,7 +373,7 @@ FocusScope {
             anchors.right: parent.right
             anchors.top: heading.visible ? heading.bottom : parent.top
             anchors.bottom: parent.bottom
-            anchors.margins: Theme.spacingM
+            anchors.margins: root.pocketMode ? 0 : Theme.spacingM
             visible: root.ready
             opacity: root.ready ? 1 : 0
 
@@ -396,10 +411,11 @@ FocusScope {
                     id: footer
 
                     width: transcript.width
-                    height: Math.max(root.endPadding, credits.implicitHeight + Theme.spacingM * 2)
+                    height: root.pocketMode ? root.endPadding : Math.max(root.endPadding, credits.implicitHeight + Theme.spacingM * 2)
 
                     Row {
                         id: credits
+                        visible: !root.pocketMode
                         anchors.top: parent.top
                         anchors.topMargin: Theme.spacingM
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -456,6 +472,7 @@ FocusScope {
                     following: root.following
                     playing: root.playing
                     sweep: root.sweep
+                    centerAll: root.pocketMode
                     animationsEnabled: root.animationsEnabled
                     leadFontSize: root.leadFontSize
                     leadMetrics: leadFontMetrics
@@ -478,7 +495,7 @@ FocusScope {
             objectName: "followPlayback"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: Theme.spacingL
+            anchors.bottomMargin: root.pocketMode ? Theme.spacingXS : Theme.spacingL
             buttonHeight: Theme.buttonHeightXS
             maximumWidth: Math.max(0, parent.width - Theme.spacingM * 2)
             wrapText: true

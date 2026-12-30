@@ -20,6 +20,7 @@ Item {
     property bool following: true
     property bool playing: false
     property bool sweep: true
+    property bool centerAll: false
     property bool animationsEnabled: true
     property real leadFontSize: Theme.fontSizeXLarge
     property Item leadMetrics: null
@@ -246,7 +247,7 @@ Item {
         readonly property var part: layout.part
         readonly property bool timed: part.w.length > 0
         readonly property bool rtl: LyricsModel.isRtl(part.x)
-        readonly property int alignment: part.side === 0 ? Text.AlignHCenter : (part.side < 0) !== rtl ? Text.AlignLeft : Text.AlignRight
+        readonly property int alignment: root.centerAll || part.side === 0 ? Text.AlignHCenter : (part.side < 0) !== rtl ? Text.AlignLeft : Text.AlignRight
         readonly property bool sung: root.shownClock >= part.t
         // A background part can still be sung after its line left the centre.
         readonly property bool lit: root.lit || (sung && root.shownClock < part.e)

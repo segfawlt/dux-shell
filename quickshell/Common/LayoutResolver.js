@@ -71,8 +71,16 @@ function islandReserve(config, defaults, notchHeight) {
     return islandMetrics(config, defaults, notchHeight).reserve;
 }
 
+function isPopup(config) {
+    return config.popup === true;
+}
+
+function isCompanion(config) {
+    return config.dot === true || config.popup === true;
+}
+
 function isIsland(config) {
-    return config.island === true || config.dot === true;
+    return config.island === true || isCompanion(config);
 }
 
 // First island entry across the sections, the same one SettingsData.islandWidgetEntry reads.
@@ -94,11 +102,15 @@ function overviewStandInHost(input, selected) {
 
 function resolveScreen(inputs, screen, options) {
     const assigned = inputs.filter(input => coversScreen(input.config, screen, options.screens, options.displayNameMode));
-    const enabled = assigned.filter(input => input.config.enabled);
+    const hasEdgeIslandBar = assigned.some(input => input.config.enabled && input.config.visible !== false && (input.config.island === true || (!input.config.autoHide && hostsIslandWidget(input.config))));
+    const enabled = assigned.filter(input => input.config.enabled && !(isPopup(input.config) && hasEdgeIslandBar));
     const bars = enabled.filter(input => !isIsland(input.config));
-    // One island surface per screen: an island-layout bar owns it, else the first bar hosting the island widget.
-    const hostOwner = enabled.some(input => input.config.island === true) ? null : bars.find(input => hostsIslandWidget(input.config)) ?? null;
-    const islands = enabled.filter(input => isIsland(input.config)).concat(hostOwner ? [hostOwner] : []);
+    const edgeIslandActive = enabled.some(input => input.config.island === true && input.config.visible !== false);
+    // One island surface per screen: an island-layout bar owns it, else the first non-auto-hide bar hosting the island widget.
+    const hostOwner = edgeIslandActive ? null : bars.find(input => input.config.visible !== false && !input.config.autoHide && hostsIslandWidget(input.config)) ?? null;
+    const hasPopupCompanion = enabled.some(input => isPopup(input.config));
+    const delegatedPopupOwner = edgeIslandActive || hostOwner || hasPopupCompanion ? null : bars.find(input => input.config.visible !== false && input.config.autoHide && hostsIslandWidget(input.config)) ?? null;
+    const islands = enabled.filter(input => isIsland(input.config)).concat(hostOwner ? [hostOwner] : [], delegatedPopupOwner ? [delegatedPopupOwner] : []);
     const frameConfigured = screenMatches(screen, options.framePreferences, options.screens, options.displayNameMode);
     const frameStyled = options.effectiveFrameEnabled && frameConfigured;
     const frameHosted = options.effectiveConnected && frameStyled;
@@ -141,8 +153,46 @@ function resolveScreen(inputs, screen, options) {
             }
         });
     }
+    const popupInputs = enabled.filter(input => isPopup(input.config)).concat(delegatedPopupOwner ? [delegatedPopupOwner] : []);
+    for (const input of popupInputs) {
+        const delegated = input === delegatedPopupOwner;
+        const instance = {
+            key: JSON.stringify(delegated ? [screen.name, input.config.id, "popup"] : [screen.name, input.config.id]),
+            screenName: screen.name,
+            barId: input.config.id,
+            configOrder: inputs.indexOf(input),
+            edge: "",
+            kind: "island",
+            free: false,
+            dot: false,
+            popup: true,
+            hostsIsland: true,
+            satelliteEdge: "",
+            row: 0,
+            rowThickness: 0,
+            rowOffset: 0,
+            reservation: 0,
+            exclusiveZone: -1,
+            exclusionSize: 0,
+            paintedBounds: {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0
+            },
+            margins: {
+                top: 0,
+                bottom: 0,
+                left: 0,
+                right: 0
+            }
+        };
+        if (delegated)
+            instance.delegatedPopup = true;
+        instances.push(instance);
+    }
     for (const edge of edges) {
-        const selected = enabled.filter(input => !isFree(input) && (edgeName(input.config.position ?? 0) || "top") === edge);
+        const selected = enabled.filter(input => !isFree(input) && !isPopup(input.config) && (edgeName(input.config.position ?? 0) || "top") === edge);
         const active = selected.filter(input => !isIsland(input.config));
         const shown = active.filter(input => input.config.visible !== false);
         const hosted = active.filter(input => !input.config.useOverlayLayer);
@@ -210,7 +260,7 @@ function resolveScreen(inputs, screen, options) {
     const manualPlacement = stacked || sharedCorner;
     if (!manualPlacement && frameStyled) {
         for (const instance of instances) {
-            if (instance.kind !== "island" || instance.free)
+            if (instance.kind !== "island" || instance.free || instance.popup)
                 continue;
             const band = bands[instance.edge];
             instance.rowOffset += options.frameThickness;
@@ -222,7 +272,7 @@ function resolveScreen(inputs, screen, options) {
         bands[edge].tuck = stacked || frameStyled ? bands[edge].occupancy : bands[edge].reservation;
     for (const instance of instances) {
         instance.manualPlacement = stacked || (sharedCorner && instance.reservation > 0);
-        if (instance.free)
+        if (instance.free || instance.popup)
             continue;
         const band = bands[instance.edge];
         instance.exclusiveZone = instance.manualPlacement || instance.kind === "frame" ? -1 : instance.reservation || -1;
@@ -261,6 +311,8 @@ function resolveScreen(inputs, screen, options) {
 }
 
 function hostsBarWindow(instance) {
+    if (instance.popup)
+        return false;
     return instance.free ? !!instance.satelliteEdge : instance.kind === "bar" || instance.kind === "island";
 }
 
@@ -307,7 +359,7 @@ function barBounds(layout, thickness, position, config, defaults, connected, win
     };
     if (!layout || !edgeName(position))
         return empty;
-    const instance = layout.instances.find(instance => instance.barId === config?.id);
+    const instance = layout.instances.find(instance => instance.barId === config?.id && !instance.delegatedPopup);
     return Object.assign(rowBounds(layout.screen, edgeName(position), instance?.rowOffset ?? 0, thickness + wingSize, layout.edges), {
         wingSize
     });
@@ -375,6 +427,24 @@ function popupTrigger(pos, screen, thickness, width, spacing, position, config, 
             width
         };
     }
+}
+
+function popupEdgeClearance(layout, edge, frameThickness = 0) {
+    if (!layout || !edges.includes(edge))
+        return 0;
+    let clearance = layout.frameStyled ? Math.max(0, frameThickness) : 0;
+    for (const instance of layout.instances ?? []) {
+        if (instance.free || instance.popup || instance.edge !== edge || instance.kind === "island")
+            continue;
+        const input = (layout.assigned ?? []).find(item => item.config.id === instance.barId);
+        const config = input?.config;
+        if (!config || config.visible === false || config.autoHide)
+            continue;
+        const wing = !layout.frameStyled ? (input.wingSize ?? 0) : 0;
+        const strip = Math.max(0, instance.rowThickness - wing, !layout.frameStyled ? (input.barThickness ?? 0) + (instance.spacing ?? 0) : 0);
+        clearance = Math.max(clearance, instance.rowOffset + strip, instance.notchFloor ?? 0);
+    }
+    return clearance;
 }
 
 function availablePositions(layouts, config) {

@@ -76,7 +76,7 @@ LabelOSD {
 
     function publishToIsland() {
         const hosts = SettingsData.activeIslandConfigsForScreen(root.screen).filter(cfg => SettingsData.islandSetting(cfg, "islandWorkspaceOsd"));
-        const host = hosts.find(cfg => !SettingsData.isDotBarConfig(cfg)) ?? hosts[0];
+        const host = hosts.find(cfg => !SettingsData.isCompanionIslandConfig(cfg)) ?? hosts.find(cfg => SettingsData.isPopupIslandConfig(cfg)) ?? hosts[0];
         if (!host)
             return false;
         const screenName = root.screen?.name ?? "";
@@ -87,6 +87,8 @@ LabelOSD {
         return IslandActivityService.publish("workspace", `switch-${screenName.replace(/[^a-zA-Z0-9_.:-]/g, "-")}`, {
             "title": root.workspaceLabel,
             "icon": "view_module",
+            "compact": "label",
+            "iconAnimation": "wiggle",
             "duration": root.autoHideInterval,
             "announce": true,
             "priority": 60,

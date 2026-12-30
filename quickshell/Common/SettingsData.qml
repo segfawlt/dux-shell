@@ -1010,9 +1010,10 @@ Singleton {
     readonly property var enabledIslandBarConfigs: (barConfigs || []).filter(cfg => cfg?.island === true && (cfg.enabled ?? false))
     // Session-only: which bar, island or dot last-used shared shortcuts follow on each screen.
     property var lastUsedBarByScreen: ({})
-    // One slot per edge; a dot floats, so it never takes one.
-    readonly property int edgeBarConfigCount: (barConfigs || []).filter(cfg => cfg && !isDotBarConfig(cfg)).length
+    // One slot per edge; dots and pop-up islands float, so they never take one.
+    readonly property int edgeBarConfigCount: (barConfigs || []).filter(cfg => cfg && !isCompanionIslandConfig(cfg)).length
     readonly property var dotBarConfig: (barConfigs || []).find(cfg => isDotBarConfig(cfg)) ?? null
+    readonly property var popupIslandBarConfig: (barConfigs || []).find(cfg => isPopupIslandConfig(cfg)) ?? null
     readonly property var islandDefaults: Object.assign({}, WidgetDefaults.ISLAND_DEFAULTS, DensityPresets.values("island", density))
     readonly property var islandWidgetDefaults: WidgetDefaults.DEFAULTS.island
     readonly property real barInnerPaddingDefault: barConfigDefault("innerPadding")
@@ -1025,7 +1026,7 @@ Singleton {
     }
 
     function islandDefaultsFor(bc) {
-        return isIslandBarConfig(bc) ? islandDefaults : islandWidgetDefaults;
+        return isIslandBarConfig(bc) || (bc?.autoHide === true && !!_islandWidgetLocation(bc, true)) ? islandDefaults : islandWidgetDefaults;
     }
 
     function _isIslandEntry(entry) {
@@ -1166,7 +1167,7 @@ Singleton {
             return "layerEnv";
         if (!isIslandBarConfig(config))
             return barTransparency(config) > 0 ? "" : "opacity";
-        if (isDotBarConfig(config) || !islandSetting(config, "islandSatellitesEnabled"))
+        if (isCompanionIslandConfig(config) || !islandSetting(config, "islandSatellitesEnabled"))
             return "noSatellites";
         if (!islandSetting(config, "islandSatelliteBackground"))
             return "background";
@@ -1242,7 +1243,7 @@ Singleton {
     function islandWidgetEntries(bc) {
         const layout = islandSettings(bc).islandHomeLayout;
         const source = Array.isArray(layout) ? layout : _islandHomeLayoutDefault;
-        const barWidgets = isIslandBarConfig(bc) && !isDotBarConfig(bc);
+        const barWidgets = isIslandBarConfig(bc) && !isCompanionIslandConfig(bc);
         const result = [];
         const seen = {};
         for (const raw of source) {
@@ -2280,7 +2281,7 @@ Singleton {
 
     // Frame mode hosts bars inside the frame surface, which has nowhere to put an edge island; a dot floats over it.
     function clearIslandBars() {
-        if (!islandBarConfigs.some(cfg => !isDotBarConfig(cfg)))
+        if (!islandBarConfigs.some(cfg => !isCompanionIslandConfig(cfg)))
             return;
         const configs = JSON.parse(JSON.stringify(barConfigs));
         for (const cfg of configs)
@@ -3181,11 +3182,12 @@ Singleton {
         const config = getBarConfig(barId);
         const wantIsland = on === true && dot !== true;
         const wantDot = on === true && dot === true;
-        if (!config || ((config.island === true) === wantIsland && (config.dot === true) === wantDot))
+        if (!config || ((config.island === true) === wantIsland && (config.dot === true) === wantDot && (config.popup === true) === false))
             return;
         const updates = {
             island: wantIsland,
-            dot: wantDot
+            dot: wantDot,
+            popup: false
         };
         const configs = JSON.parse(JSON.stringify(barConfigs));
         const target = Object.assign(configs.find(cfg => cfg.id === barId), updates);
@@ -3346,7 +3348,7 @@ Singleton {
     }
 
     function isIslandBarConfig(bc) {
-        return !!bc && (bc.island === true || bc.dot === true);
+        return !!bc && (bc.island === true || bc.dot === true || bc.popup === true);
     }
 
     function islandWidgetEntry(bc) {
@@ -3446,6 +3448,14 @@ Singleton {
         return !!bc && bc.dot === true;
     }
 
+    function isPopupIslandConfig(bc) {
+        return !!bc && bc.popup === true;
+    }
+
+    function isCompanionIslandConfig(bc) {
+        return isDotBarConfig(bc) || isPopupIslandConfig(bc);
+    }
+
     // The dot is a companion, not a layout: the first enable clones the base bar so it inherits its look.
     function setDotEnabled(enabled, baseId) {
         const existing = dotBarConfig;
@@ -3459,7 +3469,7 @@ Singleton {
         if (!enabled)
             return;
         const base = getBarConfig(baseId);
-        const source = base && !isDotBarConfig(base) ? base : getBarConfig("default");
+        const source = base && !isCompanionIslandConfig(base) ? base : (barConfigs || []).find(cfg => cfg && !isCompanionIslandConfig(cfg)) ?? getBarConfig("default");
         if (!source)
             return;
         const config = Object.assign(JSON.parse(JSON.stringify(source)), {
@@ -3471,6 +3481,7 @@ Singleton {
             autoHide: false,
             island: false,
             dot: true,
+            popup: false,
             screenPreferences: ["all"],
             showOnLastDisplay: true,
             followInterfaceStyle: false,
@@ -3482,13 +3493,59 @@ Singleton {
         addBarConfig(config);
     }
 
+    function setPopupIslandEnabled(enabled, baseId) {
+        const existing = popupIslandBarConfig;
+        if (existing) {
+            if ((existing.enabled ?? false) !== enabled)
+                updateBarConfig(existing.id, {
+                    enabled
+                });
+            return;
+        }
+        if (!enabled)
+            return;
+        const base = getBarConfig(baseId);
+        const source = base && !isCompanionIslandConfig(base) ? base : (barConfigs || []).find(cfg => cfg && !isCompanionIslandConfig(cfg)) ?? getBarConfig("default");
+        if (!source)
+            return;
+        const config = Object.assign(JSON.parse(JSON.stringify(source)), {
+            id: "popup" + Date.now(),
+            name: I18n.tr("Pop-up Island"),
+            enabled: true,
+            visible: true,
+            autoHide: false,
+            island: false,
+            dot: false,
+            popup: true,
+            position: SettingsData.Position.Top,
+            screenPreferences: ["all"],
+            showOnLastDisplay: true,
+            followInterfaceStyle: false,
+            transparency: barTransparency(source),
+            islandFloating: true,
+            islandPlacement: "edge",
+            islandUseOverlayLayer: true,
+            islandSatellitesEnabled: false,
+            islandPrivacyPod: false
+        });
+        delete config.islandSharedRouting;
+        stripIslandWidget(config);
+        addBarConfig(config);
+    }
+
     function islandFreePlacement(bc) {
         return isDotBarConfig(bc) || (isIslandBarConfig(bc) && islandSetting(bc, "islandFloating") && islandSetting(bc, "islandPlacement") === "free");
     }
 
-    // Only a docked island on the top edge can meet a camera notch.
+    // Only a docked or pop-up island on the top edge can meet a camera notch.
     function islandMeetsNotch(bc) {
-        return isIslandBarConfig(bc) && !islandFreePlacement(bc) && islandEdge(bc) === "top";
+        if (isDotBarConfig(bc) || islandFreePlacement(bc) || islandEdge(bc) !== "top")
+            return false;
+        if (isIslandBarConfig(bc))
+            return true;
+        if (bc?.autoHide !== true || !_islandWidgetLocation(bc, true))
+            return false;
+        return !(barConfigs || []).some(other => other.id !== bc.id && other.enabled !== false && (other.popup === true || (other.island === true && other.visible !== false) || (!other.autoHide && other.visible !== false && !!_islandWidgetLocation(other, true))) && _sharesScreen(other, bc));
     }
 
     // A hosted island shares its config id with the bar, so last-used cannot tell them apart and would degenerate into always.
@@ -3560,7 +3617,7 @@ Singleton {
     // A satellite carrying the activity's own widget is a standard destination on this screen, same as a bar.
     function islandSatelliteHosts(cfg, activity) {
         const widgetId = activity === "controlcenter" ? "controlCenterButton" : activity === "notificationcenter" ? "notificationButton" : "";
-        if (!widgetId || !isIslandBarConfig(cfg) || isDotBarConfig(cfg) || !islandSetting(cfg, "islandSatellitesEnabled"))
+        if (!widgetId || !isIslandBarConfig(cfg) || isCompanionIslandConfig(cfg) || !islandSetting(cfg, "islandSatellitesEnabled"))
             return false;
         return ["leftWidgets", "centerWidgets", "rightWidgets"].some(key => (cfg[key] ?? []).some(entry => (typeof entry === "string" ? entry : entry?.id) === widgetId && (typeof entry === "string" || entry.enabled !== false)));
     }
@@ -3589,14 +3646,14 @@ Singleton {
         }
         if (getActiveBarEdgesForScreen(screen).length > 0 || active.some(cfg => islandSatelliteHosts(cfg, activity)))
             return null;
-        return configs.find(cfg => !isDotBarConfig(cfg)) ?? configs[0] ?? null;
+        return configs.find(cfg => !isCompanionIslandConfig(cfg)) ?? configs.find(cfg => isPopupIslandConfig(cfg)) ?? configs[0] ?? null;
     }
     function islandLauncherHostConfig(screen) {
         const config = sharedTriggerIslandConfig(screen, "launcher");
         if (config || launcherStyle !== "island")
             return config;
         const configs = activeIslandConfigsForScreen(screen).filter(cfg => islandActivityRoutingMode(cfg, "launcher") !== "never");
-        return configs.find(cfg => !isDotBarConfig(cfg)) ?? configs[0] ?? null;
+        return configs.find(cfg => !isCompanionIslandConfig(cfg)) ?? configs.find(cfg => isPopupIslandConfig(cfg)) ?? configs[0] ?? null;
     }
 
     // "Always here" is exclusive per screen, or config order would silently pick the winner.
@@ -3627,7 +3684,7 @@ Singleton {
     // Every island on a screen would otherwise show the same notification or OSD.
     function _islandFeedHost(screen, takesFeed) {
         const configs = activeIslandConfigsForScreen(screen).filter(takesFeed);
-        return configs.find(cfg => !isDotBarConfig(cfg)) ?? configs[0] ?? null;
+        return configs.find(cfg => !isCompanionIslandConfig(cfg)) ?? configs.find(cfg => isPopupIslandConfig(cfg)) ?? configs[0] ?? null;
     }
 
     function islandNotificationHost(screen) {
@@ -3638,12 +3695,20 @@ Singleton {
         return _islandFeedHost(screen, cfg => islandSetting(cfg, "islandSystemOsd"));
     }
 
+    function islandVolumeOsdHost(screen) {
+        return _islandFeedHost(screen, cfg => islandSetting(cfg, "islandSystemOsd") && islandSetting(cfg, "islandMediaVolumeOsd") !== "popout");
+    }
+
     function dankIslandHandlesNotifications(screen) {
         return islandNotificationHost(screen) !== null;
     }
 
     function dankIslandHandlesSystemOsd(screen) {
         return islandSystemOsdHost(screen) !== null;
+    }
+
+    function dankIslandHandlesVolumeOsd(screen) {
+        return islandVolumeOsdHost(screen) !== null;
     }
 
     function dankIslandOwnsEdge(screen, edge) {

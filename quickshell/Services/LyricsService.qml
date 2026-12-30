@@ -12,8 +12,14 @@ Singleton {
     id: root
 
     property int refCount: 0
+    property bool hasSubscribers: false
+    onRefCountChanged: {
+        const next = root.refCount > 0;
+        if (root.hasSubscribers !== next)
+            root.hasSubscribers = next;
+    }
     readonly property bool allowed: DashRegistry.option("media", "lyrics") === true && controller.available
-    readonly property bool subscribed: (refCount > 0 || controller.listingChoices) && controller.available
+    readonly property bool subscribed: (root.hasSubscribers || controller.listingChoices) && controller.available
     onSubscribedChanged: {
         MediaAccentService.lyricsConsumers += subscribed ? 1 : -1;
         if (subscribed) {

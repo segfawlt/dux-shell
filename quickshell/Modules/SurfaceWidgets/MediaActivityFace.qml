@@ -27,6 +27,8 @@ Item {
     readonly property bool titleShown: titleMode === "always" || (titleMode === "changes" && titleFlashing)
     property bool titleFlashing: false
     readonly property string trackTitle: mediaModel.title
+    readonly property string trackArtist: mediaModel.artist
+    readonly property string trackSignature: trackTitle + "\n" + trackArtist
     readonly property bool trackAvailable: mediaModel.available
     property real contentScale: 1
     // Room held open between the artwork and the rest, for a camera notch.
@@ -91,24 +93,34 @@ Item {
     }
     readonly property real lyricWidth: LyricsService.controller.synced ? LyricLayout.pageWidth(root.lyricWidths, root.maxLength - root.chromeWidth, root.minTextWidth, root.lyricWordWidth / 2) : 0
     readonly property real titleWidth: {
-        const natural = Math.max(root.minTextWidth, titleMetrics.width, root.dense ? 0 : artistMetrics.width);
+        const natural = Math.max(root.minTextWidth, Math.ceil(titleMetrics.width), root.dense ? 0 : Math.ceil(artistMetrics.width));
         return root.titleMaxWidth > 0 ? Math.min(natural, Math.max(root.minTextWidth, root.titleMaxWidth * root.contentScale)) : natural;
     }
     readonly property real naturalTextWidth: root.lyricWidth > 0 ? root.lyricWidth : root.titleWidth
     readonly property real measuredWidth: root.chromeWidth + (titleSlot.retained ? root.naturalTextWidth : 0)
 
     onLyricsWantedChanged: measureLyrics()
-    onTrackTitleChanged: flashTitle()
+    onTrackSignatureChanged: flashTitle()
     onTrackAvailableChanged: flashTitle()
     onTitleModeChanged: titleFlashing = false
+    onVisibleChanged: {
+        if (!root.visible) {
+            trackChangePop.stop();
+            artwork.scale = 1;
+            trackText.opacity = 1;
+        }
+    }
     Component.onCompleted: flashTitle()
 
     function flashTitle() {
-        if (root.titleMode !== "changes" || !root.trackAvailable)
+        if (!root.trackAvailable)
             return;
-        root.titleFlashing = true;
-        if (titleTimer.running)
+        if (root.titleMode === "changes") {
+            root.titleFlashing = true;
             titleTimer.restart();
+        }
+        if (!Theme.reduceMotion && root.visible)
+            trackChangePop.restart();
     }
 
     function measureLyrics() {
@@ -199,6 +211,34 @@ Item {
         interval: Math.max(500, Math.min(15000, root.titleDuration))
         running: root.titleFlashing && root.enabled
         onTriggered: root.titleFlashing = false
+    }
+
+    ParallelAnimation {
+        id: trackChangePop
+
+        onStopped: {
+            artwork.scale = 1;
+            trackText.opacity = 1;
+        }
+
+        NumberAnimation {
+            target: artwork
+            property: "scale"
+            from: 0.9
+            to: 1.0
+            duration: 180
+            easing.type: Easing.OutBack
+        }
+
+        // Target the inner Column so FadePresence keeps its declarative opacity binding on titleSlot.
+        NumberAnimation {
+            target: trackText
+            property: "opacity"
+            from: 0.55
+            to: 1.0
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
     }
 
     MediaArtwork {

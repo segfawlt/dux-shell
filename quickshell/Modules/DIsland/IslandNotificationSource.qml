@@ -15,6 +15,7 @@ QtObject {
     property bool enabled: true
 
     property var currentWrapper: null
+    property var displayWrapper: null
     property string appName: ""
     property string summary: ""
     property string body: ""
@@ -37,6 +38,7 @@ QtObject {
     function clearDisplayFields() {
         if (currentWrapper)
             return;
+        displayWrapper = null;
         appName = "";
         summary = "";
         body = "";
@@ -85,6 +87,7 @@ QtObject {
         releaseWrapperTimeoutHold();
         displayFieldClearTimer.stop();
         currentWrapper = wrapper;
+        displayWrapper = wrapper;
         appName = wrapper.appName || I18n.tr("Notification", "island notification face: fallback app name");
         summary = HtmlElide.plainText(wrapper.summary) || appName;
         body = HtmlElide.plainText(wrapper.body);

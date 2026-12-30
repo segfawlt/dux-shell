@@ -337,7 +337,22 @@ Item {
             return root.openMarkupOverlay(options);
         }
 
+        function captured(payload: string): string {
+            return IslandBuiltinService.handleCapturedIpc(payload) ? "ISLAND_CLAIMED" : "UNCLAIMED";
+        }
+
         target: "screenshot"
+    }
+
+    readonly property var _markupOpener: opts => root.openMarkupOverlay(JSON.stringify(opts))
+
+    Component.onCompleted: {
+        IslandBuiltinService.markupOpener = root._markupOpener;
+    }
+
+    Component.onDestruction: {
+        if (IslandBuiltinService.markupOpener === root._markupOpener)
+            IslandBuiltinService.markupOpener = null;
     }
 
     IpcHandler {
@@ -379,8 +394,10 @@ Item {
             return "DRAW_FAILED";
         root.markupOverlayLoaderRef.active = true;
         const overlay = root.markupOverlayLoaderRef.item;
-        if (!overlay)
+        if (!overlay) {
+            root.markupOverlayLoaderRef.active = false;
             return "DRAW_FAILED";
+        }
         if (!overlay.start(opts)) {
             root.markupOverlayLoaderRef.active = false;
             return "DRAW_FAILED";

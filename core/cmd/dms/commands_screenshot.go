@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/duxlabs-dev/dux-go/qtruntime"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -418,6 +420,121 @@ func exitScreenshotError(context string, err error) {
 	os.Exit(1)
 }
 
+func screenshotFormatName(format screenshot.Format) string {
+	switch format {
+	case screenshot.FormatJPEG:
+		return "jpg"
+	case screenshot.FormatPPM:
+		return "ppm"
+	default:
+		return "png"
+	}
+}
+
+type islandScreenshotCapture struct {
+	FilePath    string `json:"filePath,omitempty"`
+	PreviewPath string `json:"previewPath,omitempty"`
+	Clipboard   bool   `json:"clipboard"`
+	Width       int    `json:"width,omitempty"`
+	Height      int    `json:"height,omitempty"`
+	Format      string `json:"format,omitempty"`
+}
+
+func writeClipboardPreviewPNGFromRGBA(thumb []byte, w, h int, path string) error {
+	if len(thumb) == 0 || w <= 0 || h <= 0 {
+		return errors.New("empty preview thumbnail")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	img := &image.NRGBA{Pix: thumb, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}
+	encErr := png.Encode(f, img)
+	closeErr := f.Close()
+	if encErr != nil || closeErr != nil {
+		os.Remove(path)
+		if encErr != nil {
+			return encErr
+		}
+		return closeErr
+	}
+	return nil
+}
+
+func writeClipboardPreviewPNG(result *screenshot.CaptureResult, path string) error {
+	if result == nil || result.Buffer == nil {
+		return errors.New("empty capture buffer")
+	}
+	thumb, w, h := bufferToRGBAThumbnail(result.Buffer, 640, result.Format)
+	return writeClipboardPreviewPNGFromRGBA(thumb, w, h, path)
+}
+
+func deliverScreenshotToIslandWithCaller(filePath string, clipboard bool, format screenshot.Format, result *screenshot.CaptureResult, runtimeDir string, getSession func() (int, bool), callIPC func(pid int, payload string) (string, error)) (bool, []byte, int, int) {
+	pid, ok := getSession()
+	if !ok {
+		return false, nil, 0, 0
+	}
+	var (
+		previewPath    string
+		thumbData      []byte
+		thumbW, thumbH int
+	)
+	if filePath == "" && result != nil && result.Buffer != nil {
+		removeOrphanedShellFiles(runtimeDir, "dms-ss-clip-*.png", "dms-ss-clip-%d-")
+		thumbData, thumbW, thumbH = bufferToRGBAThumbnail(result.Buffer, 640, result.Format)
+		previewPath = filepath.Join(runtimeDir, fmt.Sprintf("dms-ss-clip-%d-%d.png", pid, os.Getpid()))
+		if err := writeClipboardPreviewPNGFromRGBA(thumbData, thumbW, thumbH, previewPath); err != nil {
+			return false, thumbData, thumbW, thumbH
+		}
+	}
+	capture := islandScreenshotCapture{
+		FilePath:    filePath,
+		PreviewPath: previewPath,
+		Clipboard:   clipboard,
+		Format:      screenshotFormatName(format),
+	}
+	if result != nil && result.Buffer != nil {
+		capture.Width = result.Buffer.Width
+		capture.Height = result.Buffer.Height
+	}
+	data, err := json.Marshal(capture)
+	if err != nil {
+		if previewPath != "" {
+			os.Remove(previewPath)
+		}
+		return false, thumbData, thumbW, thumbH
+	}
+	res, err := callIPC(pid, string(data))
+	if err == nil && res == "ISLAND_CLAIMED" {
+		return true, nil, 0, 0
+	}
+	if previewPath != "" {
+		os.Remove(previewPath)
+	}
+	return false, thumbData, thumbW, thumbH
+}
+
+func deliverScreenshotToIsland(filePath string, clipboard bool, format screenshot.Format, result *screenshot.CaptureResult) (bool, []byte, int, int) {
+	return deliverScreenshotToIslandWithCaller(
+		filePath,
+		clipboard,
+		format,
+		result,
+		utils.RuntimeDir(),
+		func() (int, bool) {
+			// SessionPID alone falls back to a shell on another display, which must not get this capture.
+			if _, ok := shellApp.SessionSocketPath(); !ok {
+				return 0, false
+			}
+			return shellApp.SessionPID()
+		},
+		func(pid int, payload string) (string, error) {
+			res, _, err := qsipc.Call(qsipc.SocketPathForPID(pid), "screenshot", "captured", []string{payload})
+			return res, err
+		},
+	)
+}
+
 func formatMime(format screenshot.Format) string {
 	switch format {
 	case screenshot.FormatJPEG:
@@ -549,10 +666,14 @@ func annotateCapture(config screenshot.Config, result *screenshot.CaptureResult)
 
 // The overlay deletes its file when it closes; a crashed shell cannot, and each one holds tens of MB of tmpfs.
 func removeOrphanedEditorFiles() {
-	files, _ := filepath.Glob(filepath.Join(utils.RuntimeDir(), "dms-annotate-*.ppm"))
+	removeOrphanedShellFiles(utils.RuntimeDir(), "dms-annotate-*.ppm", "dms-annotate-%d-")
+}
+
+func removeOrphanedShellFiles(dir, globPattern, scanFormat string) {
+	files, _ := filepath.Glob(filepath.Join(dir, globPattern))
 	for _, file := range files {
 		var shellPID int
-		if _, err := fmt.Sscanf(filepath.Base(file), "dms-annotate-%d-", &shellPID); err != nil {
+		if _, err := fmt.Sscanf(filepath.Base(file), scanFormat, &shellPID); err != nil {
 			continue
 		}
 		if errors.Is(syscall.Kill(shellPID, 0), syscall.ESRCH) {
@@ -654,15 +775,20 @@ func deliverScreenshot(config screenshot.Config, result *screenshot.CaptureResul
 	}
 
 	if config.Notify {
-		thumbData, thumbW, thumbH := bufferToRGBAThumbnail(result.Buffer, 640, result.Format)
-		id := screenshot.SendNotification(screenshot.NotifyResult{
-			FilePath:  filePath,
-			Clipboard: config.Clipboard,
-			ImageData: thumbData,
-			Width:     thumbW,
-			Height:    thumbH,
-		})
-		watchNotificationAction(id, filePath)
+		claimed, thumbData, thumbW, thumbH := deliverScreenshotToIsland(filePath, config.Clipboard, config.Format, result)
+		if !claimed {
+			if len(thumbData) == 0 {
+				thumbData, thumbW, thumbH = bufferToRGBAThumbnail(result.Buffer, 640, result.Format)
+			}
+			id := screenshot.SendNotification(screenshot.NotifyResult{
+				FilePath:  filePath,
+				Clipboard: config.Clipboard,
+				ImageData: thumbData,
+				Width:     thumbW,
+				Height:    thumbH,
+			})
+			watchNotificationAction(id, filePath)
+		}
 	}
 }
 

@@ -17,7 +17,7 @@ Item {
     readonly property bool controlCenterOpen: root.activityOpen("controlcenter")
 
     function hosts() {
-        return (islandVariants.instances || []).concat(freeIslandVariants.instances || []);
+        return (islandVariants.instances || []).concat(freeIslandVariants.instances || []).concat(popupIslandVariants.instances || []);
     }
 
     function freeHostForScreen(screenName, kind) {
@@ -67,7 +67,7 @@ Item {
 
     function hostForScreenName(screenName, barId, kind) {
         const instances = ShellLayout.forScreen(screenName)?.instances ?? [];
-        const ordered = instances.filter(instance => instance.hostsIsland && (!barId || instance.barId === barId) && root.matchesKind(instance, kind)).sort((a, b) => Number(!!a.free) - Number(!!b.free) || Number(["left", "right"].includes(a.edge)) - Number(["left", "right"].includes(b.edge)) || a.configOrder - b.configOrder);
+        const ordered = instances.filter(instance => instance.hostsIsland && (!barId || instance.barId === barId) && root.matchesKind(instance, kind)).sort((a, b) => Number(SettingsData.getBarConfig(a.barId)?.visible === false) - Number(SettingsData.getBarConfig(b.barId)?.visible === false) || Number(!!a.free) - Number(!!b.free) || Number(!!a.popup) - Number(!!b.popup) || Number(a.kind !== "island") - Number(b.kind !== "island") || Number(["left", "right"].includes(a.edge)) - Number(["left", "right"].includes(b.edge)) || a.configOrder - b.configOrder);
         for (const instance of ordered) {
             const host = hosts().find(host => host?.screen?.name === screenName && host.barId === instance.barId && host.islandController);
             if (host)
@@ -273,12 +273,14 @@ Item {
 
     function ipcStatus(screen, barId, kind) {
         const host = root.hostForScreen(screen, barId, kind);
-        if (!host)
+        if (!host) {
+            const kindEnabled = kind === "dot" ? (SettingsData.dotBarConfig?.enabled ?? false) : (kind === "island" ? (SettingsData.barConfigs || []).some(cfg => (cfg.enabled ?? false) && !SettingsData.isDotBarConfig(cfg) && SettingsData.hostsIsland(cfg)) : SettingsData.dankIslandEnabled);
             return JSON.stringify({
                 "available": false,
-                "enabled": true,
+                "enabled": kindEnabled,
                 "launcherAvailable": false
             });
+        }
         return JSON.stringify({
             "available": true,
             "enabled": true,
@@ -305,6 +307,8 @@ Item {
             "launcherResultCount": host.launcherResultCount,
             "compactHeight": host.islandController.compactThickness,
             "free": !!host.free,
+            "popup": !!host.body?.popupMode,
+            "showing": host.body ? host.body.popupShowing : true,
             "idle": host.free ? host.idle : false,
             "x": host.free ? Math.round(host.anchorX) : null,
             "y": host.free ? Math.round(host.anchorY) : null
@@ -338,6 +342,20 @@ Item {
         model: ShellLayout.freeIslandKeys
 
         delegate: IslandFreeHostWindow {
+            required property var modelData
+
+            readonly property var identity: JSON.parse(modelData)
+            screen: ShellLayout.screenForName(identity[0])
+            barId: identity[1]
+        }
+    }
+
+    Variants {
+        id: popupIslandVariants
+
+        model: ShellLayout.popupIslandKeys
+
+        delegate: IslandPopupHostWindow {
             required property var modelData
 
             readonly property var identity: JSON.parse(modelData)

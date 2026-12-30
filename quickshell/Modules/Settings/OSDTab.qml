@@ -11,6 +11,7 @@ Item {
 
     property var parentModal: null
     property string dialogKind: ""
+    readonly property bool popupIslandEnabled: SettingsData.popupIslandBarConfig?.enabled ?? false
 
     function pickPosition(kind, title) {
         dialogKind = kind;
@@ -61,6 +62,22 @@ Item {
 
     SettingsPage {
         id: mainColumn
+
+        SettingsDeferred {
+            SettingsSplitRow {
+                width: parent.width
+                settingKey: "osdPopupIsland"
+                tags: ["osd", "island", "popup", "dynamic", "events"]
+                iconName: "view_in_ar"
+                iconColor: root.popupIslandEnabled ? Theme.primary : Theme.onSurfaceVariant
+                title: I18n.tr("Pop-up Island")
+                subtitle: I18n.tr("Pops from the screen edge on events alongside any bar layout")
+                navigable: root.popupIslandEnabled && !!root.parentModal
+                checked: root.popupIslandEnabled
+                onNavigated: keyboard => root.parentModal?.navigateTo("dankbar_popup", keyboard)
+                onToggled: value => SettingsData.setPopupIslandEnabled(value, "default")
+            }
+        }
 
         SettingsDeferred {
             SettingsCard {

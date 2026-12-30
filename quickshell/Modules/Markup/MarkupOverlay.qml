@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import qs.Common
 import qs.Services
 import qs.DCommon.Widgets
+import "../../Common/IslandGoodies.js" as Goodies
 
 // Print-screen capture: freezes every output, select a region on one, annotate it in place.
 // Given an image, it annotates that on the focused output instead.
@@ -17,6 +18,7 @@ Scope {
     property string imageScreen: ""
     property bool open: false
     readonly property string image: options?.image ?? ""
+    readonly property bool preserveImage: options?.preserveImage === true
     readonly property bool imageScreenLost: image !== "" && !Quickshell.screens.some(s => s.name === imageScreen)
     property var owner: null
     property bool exporting: false
@@ -32,7 +34,7 @@ Scope {
 
     // Only on the way out, because Image reads the file again when the window learns its scale.
     Component.onDestruction: {
-        if (image)
+        if (image && !preserveImage)
             Quickshell.execDetached(["rm", "-f", image]);
     }
 
@@ -94,6 +96,10 @@ Scope {
     }
 
     function deliverUnedited() {
+        if (preserveImage) {
+            dismiss();
+            return;
+        }
         if (exporting)
             return;
         exporting = true;
@@ -253,7 +259,7 @@ Scope {
                             y: win.photoRect.y
                             width: win.photoRect.width
                             height: win.photoRect.height
-                            source: root.image ? Paths.toFileUrl(root.image) : ""
+                            source: root.image ? Goodies.fileUrlForPath(root.image) : ""
                             asynchronous: true
                             cache: false
                             mipmap: true

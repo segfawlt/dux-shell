@@ -17,7 +17,7 @@ Item {
     readonly property bool isVertical: root.controller.isVertical
     readonly property string headerText: root.notificationModel.appName + (root.notificationModel.timeText ? " · " + root.notificationModel.timeText : "")
     readonly property string summaryText: root.dense && !root.notificationModel.summarized && root.notificationModel.appName ? root.notificationModel.appName + " · " + root.notificationModel.summary : root.notificationModel.summary
-    readonly property real measuredWidth: Theme.spacingS * 3 + root.iconSize + Theme.spacingXS + Math.max(root.dense || root.notificationModel.summarized ? 0 : headerLabel.implicitWidth, summaryLabel.implicitWidth)
+    readonly property real measuredWidth: Theme.spacingS * 3 + root.iconSize + Theme.spacingXS + Math.ceil(Math.max(root.dense || root.notificationModel.summarized ? 0 : headerLabel.implicitWidth, summaryLabel.implicitWidth))
 
     function pushMeasuredLength() {
         root.controller.setNotificationContentLength(root.isVertical ? root.iconSize + Theme.spacingS * 2 : root.measuredWidth);

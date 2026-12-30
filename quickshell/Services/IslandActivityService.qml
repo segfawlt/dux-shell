@@ -17,6 +17,7 @@ Singleton {
     property var pendingHosts: ({})
     // Hosts handed this revision's preview, so re-seeding a host never replays one it already showed.
     property var announcedHosts: ({})
+    property var heldExpiries: ({})
     property var actionQueue: []
     readonly property bool islandAvailable: sessions.length > 0
     readonly property bool activitiesAvailable: sessions.some(session => session.enabled)
@@ -36,20 +37,36 @@ Singleton {
         const previous = entries.find(item => item.source === source && item.id === id);
         if (previous?.persistent && payload.announce !== true)
             entry.announce = false;
+        const key = Activities.identity(entry);
+        const heldMap = root.heldExpiries || {};
+        const entryIsHeld = key in heldMap;
+        let heldNextRemaining = 0;
+        if (entryIsHeld) {
+            if (entry.expiresAt > 0) {
+                heldNextRemaining = Math.max(1000, entry.expiresAt - now);
+                entry.expiresAt = 0;
+            }
+        }
         entry.restartPreview = payload.announce === true;
         entry.kind = "activity";
         const receivers = sessions.filter(session => session.accepts(entry));
         const hosts = receivers.filter(session => session.canEnqueue(entry) && (entry.announce || session.contains(entry)));
         if (entry.announce && !entry.persistent && receivers.length && !hosts.length)
             return false;
-        if (hosts.length && !entry.persistent)
+        if (hosts.length && !entry.persistent) {
             entry.expiresAt = 0;
+            heldNextRemaining = 0;
+        }
         const next = Activities.upsert(entries, entry, now);
         if (!next)
             return false;
+        if (entryIsHeld) {
+            const held = Object.assign({}, heldMap);
+            held[key] = {count: heldMap[key].count, remaining: heldNextRemaining};
+            root.heldExpiries = held;
+        }
         entry.revision = ++publicationRevision;
         entries = next;
-        const key = Activities.identity(entry);
         pendingHosts = Object.assign({}, pendingHosts, {[key]: hosts.map(session => session.hostKey)});
         announcedHosts = Object.assign({}, announcedHosts, {[key]: hosts.map(session => session.hostKey)});
         for (const session of hosts)
@@ -106,12 +123,64 @@ Singleton {
         }
     }
 
+    function setExpiryHeld(source, id, held) {
+        const key = Activities.identity({source: source, id: id});
+        const heldMap = root.heldExpiries || {};
+        const entry = entries.find(item => item.source === source && item.id === id);
+        if (!entry) {
+            if (key in heldMap) {
+                const copy = Object.assign({}, heldMap);
+                delete copy[key];
+                root.heldExpiries = copy;
+            }
+            return false;
+        }
+        const now = Date.now();
+        if (held) {
+            if (key in heldMap) {
+                const record = heldMap[key];
+                root.heldExpiries = Object.assign({}, heldMap, {[key]: {count: record.count + 1, remaining: record.remaining}});
+                return true;
+            }
+            if (!entry.expiresAt)
+                return true;
+            const remaining = Math.max(1000, entry.expiresAt - now);
+            root.heldExpiries = Object.assign({}, heldMap, {[key]: {count: 1, remaining: remaining}});
+            entry.expiresAt = 0;
+            scheduleExpiry();
+            return true;
+        }
+        if (!(key in heldMap))
+            return false;
+        const record = heldMap[key];
+        if (record.count > 1) {
+            root.heldExpiries = Object.assign({}, heldMap, {[key]: {count: record.count - 1, remaining: record.remaining}});
+            return true;
+        }
+        const stored = record.remaining;
+        const copy = Object.assign({}, heldMap);
+        delete copy[key];
+        root.heldExpiries = copy;
+        if (entry.persistent && entry.ttl > 0 && stored > 0)
+            entry.expiresAt = now + Math.max(stored, Math.min(entry.ttl, 1500));
+        else if (entry.expiresAt === 0 && !entry.persistent && stored > 0 && !(pendingHosts[key]?.length > 0))
+            entry.expiresAt = now + Math.max(1000, stored);
+        scheduleExpiry();
+        return true;
+    }
+
     function remove(source, id) {
         const next = entries.filter(entry => entry.source !== source || entry.id !== id);
         if (next.length === entries.length)
             return false;
         entries = next;
         const key = Activities.identity({source: source, id: id});
+        const heldMap = root.heldExpiries || {};
+        if (key in heldMap) {
+            const held = Object.assign({}, heldMap);
+            delete held[key];
+            root.heldExpiries = held;
+        }
         const pending = Object.assign({}, pendingHosts);
         delete pending[key];
         pendingHosts = pending;

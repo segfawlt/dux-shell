@@ -17,6 +17,7 @@ QtObject {
 
     property string interactionMode: "click"
     property bool hoverExpanded: false
+    property string pendingHoverActivity: ""
     property bool inputSuspended: false
     property bool expanded: false
     property bool pointerInside: false
@@ -32,6 +33,7 @@ QtObject {
     property string liveIconAnimationMode: "activity"
     property int liveIconAnimationDuration: 650
     property int liveIconAnimationIntensity: 65
+    property bool detachedPodsEnabled: false
     // Only plugin activities (kind "activity") reach the controller through the session.
     property var liveCandidate: null
     property var liveEntry: null
@@ -45,11 +47,21 @@ QtObject {
         })
     readonly property real stableLeadingLength: stableSlotLengths.left + stableSlotLengths.center
     readonly property real stableSlotsLength: stableLeadingLength + stableSlotLengths.right
+    property bool _alive: true
+    readonly property DeferredAction liveSyncAction: DeferredAction {
+        onTriggered: root.syncLiveActivity()
+    }
+
+    Component.onDestruction: {
+        root._alive = false;
+        liveSyncAction.cancel();
+    }
+
     readonly property string stableVersion: (presentationSession?.stableEntries ?? []).map(entry => liveVersion(entry)).join(";")
-    onStableVersionChanged: Qt.callLater(syncLiveActivity)
+    onStableVersionChanged: liveSyncAction.schedule()
     // An open activity may have no slot, so stableVersion misses its updates and removal.
     readonly property string selectedLiveVersion: selectedLiveEntry ? liveVersion(presentationSession?.persistentEntry(selectedLiveEntry)) : ""
-    onSelectedLiveVersionChanged: Qt.callLater(syncLiveActivity)
+    onSelectedLiveVersionChanged: liveSyncAction.schedule()
     readonly property real stableSlotMaxLength: Math.min(mediaCompactMaxLength / 2, Math.max(compactFaceThickness, (isVertical ? dashboardAvailableHeight : dashboardAvailableWidth) * 0.45 / Math.max(1, stableActivities.length)))
     property real liveContentLength: mediaCompactMaxLength
     property real liveExpandedWidth: mediaCompactMaxLength
@@ -57,6 +69,146 @@ QtObject {
     property string liveReturnActivity: "home"
     property string dismissedLiveVersion: ""
     readonly property bool liveActive: activeActivity === "live"
+    property string pocketKind: ""
+    property string pocketDiveSection: ""
+    property var pocketEntry: null
+    property var pocketContentHeights: ({})
+    readonly property bool pocketActive: expanded && pocketKind !== ""
+    property bool pocketAutoClose: true
+    property int pocketAutoCloseDelay: 4000
+    property bool pocketInteractionHeld: false
+    property var _dragPassthroughOwners: ({})
+    readonly property bool dragPassthrough: Object.keys(_dragPassthroughOwners).length > 0
+    property bool shelfDragHovering: false
+
+    function setDragPassthrough(owner, active) {
+        if (!owner)
+            return;
+        const exists = owner in _dragPassthroughOwners;
+        if (active === exists)
+            return;
+        const next = Object.assign({}, _dragPassthroughOwners);
+        if (active)
+            next[owner] = true;
+        else
+            delete next[owner];
+        _dragPassthroughOwners = next;
+    }
+    property string volumeReplaceStyle: "detailed"
+    readonly property bool pocketAutoCloseWanted: expanded && pocketKind !== "" && !hoverExpanded && pocketAutoClose && !pointerInside && !pocketInteractionHeld && !transientSurfacesActive && !dragPassthrough && !shelfDragHovering
+
+    function pocketHeightKey(kind, entry) {
+        if (kind !== "live")
+            return kind;
+        const src = entry?.source ?? "";
+        if (src === "screenshot")
+            return "live:screenshot:" + ((entry?.actions?.length ?? 0) > 0 ? "file" : "clip");
+        if (src === "timer" || src === "recording" || src === "drive")
+            return "live:" + src;
+        return src ? "live:" + src + ":" + (entry?.id ?? "") : "live";
+    }
+
+    function setPocketContentHeight(kind, height, entry) {
+        const next = Math.ceil(height);
+        const key = pocketHeightKey(kind, entry);
+        if (!key || !isFinite(next) || next <= 0 || pocketContentHeights[key] === next)
+            return;
+        pocketContentHeights = Object.assign({}, pocketContentHeights, {
+            [key]: next
+        });
+    }
+
+    function pocketTargetFor(kind, entry) {
+        const resolvedEntry = entry !== undefined ? entry : pocketEntry;
+        const spec = Goodies.pocketSpecFor(kind, dashboardAvailableWidth, dashboardAvailableHeight, resolvedEntry?.source ?? "");
+        const key = pocketHeightKey(kind, resolvedEntry);
+        const reported = pocketContentHeights[key] ?? 0;
+        const maxHeight = Math.min(dashboardAvailableHeight, Goodies.POCKET_MAX_HEIGHT);
+        const height = reported > 0 ? Math.min(maxHeight, Math.max(96, reported)) : Math.min(maxHeight, spec.height);
+        return sheetTarget(spec.width, height);
+    }
+
+    function expandHomeDefault(requestKeyboardFocus, hover) {
+        const favourite = dashDefaultActivity();
+        const pk = Goodies.pocketKindForDashActivity(favourite, mediaAvailable);
+        if (pk && (pk !== "weather" || SettingsData.weatherEnabled))
+            return openPocket(pk, { hover: hover === true, requestKeyboardFocus: requestKeyboardFocus === true });
+        if (favourite && !pk && requestActivity(favourite, true, hover !== true && requestKeyboardFocus === true)) {
+            if (hover === true) {
+                pendingHoverActivity = expanded ? "" : favourite;
+                hoverExpanded = expanded;
+            }
+            return true;
+        }
+        return openPocket("home", { hover: hover === true, requestKeyboardFocus: requestKeyboardFocus === true });
+    }
+
+    function openHomeDirect() {
+        const favourite = dashDefaultActivity();
+        if (favourite && requestActivity(favourite, true, true))
+            return true;
+        return requestActivity("home", true, true);
+    }
+
+    function openPocket(kind, opts) {
+        if (inputSuspended || !kind)
+            return false;
+        const options = opts || {};
+        hoverOpenTimer.stop();
+        hoverCloseTimer.stop();
+        transientTimer.stop();
+        notificationTimer.stop();
+        if (options.hover !== true)
+            clearPendingRequests("");
+        if (kind === "live" && options.entry) {
+            selectedLiveEntry = options.entry;
+            if (!liveActive)
+                liveReturnActivity = idleActivity();
+            liveEntry = options.entry;
+            activeActivity = "live";
+            pocketEntry = options.entry;
+        } else {
+            if (kind !== "live") {
+                selectedLiveEntry = null;
+                if (liveActive)
+                    activeActivity = resolvedReturnActivity(liveReturnActivity);
+            }
+            pocketEntry = null;
+        }
+        pocketDiveSection = options.diveSection ?? "";
+        pocketKind = kind;
+        hoverExpanded = options.hover === true;
+        keyboardDismissRequested = options.requestKeyboardFocus === true;
+        expanded = true;
+        if (pocketAutoCloseWanted)
+            pocketAutoCloseTimer.restart();
+        return true;
+    }
+
+    function openPocketForEntry(entry, requestKeyboardFocus, hover) {
+        if (!entry)
+            return false;
+        const kind = Goodies.pocketKindForEntry(entry);
+        if (!kind)
+            return false;
+        if (kind === "audioOutput")
+            return openPocket("audioOutput", { requestKeyboardFocus: requestKeyboardFocus === true, diveSection: "audioOutput", hover: hover === true });
+        if (kind === "audioInput")
+            return openPocket("audioInput", { requestKeyboardFocus: requestKeyboardFocus === true, diveSection: "audioInput", hover: hover === true });
+        if (kind === "connectivity")
+            return openPocket("connectivity", { requestKeyboardFocus: requestKeyboardFocus === true, diveSection: "network", hover: hover === true });
+        return openPocket("live", { entry: entry, requestKeyboardFocus: requestKeyboardFocus === true, hover: hover === true });
+    }
+
+    function diveFromPocket() {
+        const target = Goodies.diveTargetForPocket(pocketKind, pocketDiveSection);
+        if (!target.activity)
+            return false;
+        hoverExpanded = false;
+        if (target.activity === "controlcenter")
+            return requestControlCenter(target.section, false);
+        return requestActivity(target.activity, true, true);
+    }
 
     function setStableSlotLength(position, length) {
         if (stableSlotLengths[position] === length)
@@ -70,27 +222,23 @@ QtObject {
         if (inputSuspended || !entry)
             return false;
         hoverOpenTimer.stop();
+        if (Goodies.pocketKindForEntry(entry) === "audioOutput" && entry.clickAction === "expand") {
+            IslandActivityService.invoke(entry.source, entry.id, "expand");
+            if (!expanded && !inputSuspended) {
+                IslandActivityService.remove(entry.source, entry.id);
+                return openPocketForEntry(entry, requestKeyboardFocus);
+            }
+            return expanded;
+        }
         if (IslandActivityService.activate(entry))
             return true;
         if (entry.clickActivity !== "live")
             return requestActivity(entry.clickActivity, true, requestKeyboardFocus === true);
-        return expandLiveEntry(entry, requestKeyboardFocus);
+        return openPocketForEntry(entry, requestKeyboardFocus);
     }
 
     function expandLiveEntry(entry, requestKeyboardFocus) {
-        if (inputSuspended || !entry)
-            return false;
-        hoverOpenTimer.stop();
-        hoverCloseTimer.stop();
-        selectedLiveEntry = entry;
-        if (!liveActive)
-            liveReturnActivity = idleActivity();
-        liveEntry = entry;
-        activeActivity = "live";
-        hoverExpanded = false;
-        keyboardDismissRequested = requestKeyboardFocus === true;
-        expanded = true;
-        return true;
+        return openPocketForEntry(entry, requestKeyboardFocus);
     }
 
     function roleFill(role) {
@@ -110,17 +258,24 @@ QtObject {
     }
 
     function syncLiveActivity() {
+        if (!root._alive)
+            return;
         if (selectedLiveEntry && expanded && liveActive) {
             const current = presentationSession?.persistentEntry(selectedLiveEntry);
             if (current) {
                 liveEntry = current;
+                if (pocketKind === "live")
+                    pocketEntry = current;
                 return;
             }
             selectedLiveEntry = null;
         }
-        if (liveActive && !liveCandidate) {
+        if (liveActive && !liveCandidate && (!expanded || pocketKind === "" || pocketKind === "live")) {
             selectedLiveEntry = null;
             expanded = false;
+            pocketKind = "";
+            pocketDiveSection = "";
+            pocketEntry = null;
             hoverExpanded = false;
             keyboardDismissRequested = false;
             activeActivity = resolvedReturnActivity(liveReturnActivity);
@@ -133,12 +288,14 @@ QtObject {
         if (!liveActive)
             liveReturnActivity = activeActivity;
         liveEntry = liveCandidate;
+        if (expanded && pocketKind === "live")
+            pocketEntry = liveCandidate;
         activeActivity = "live";
     }
 
-    onLiveCandidateChanged: syncLiveActivity()
+    onLiveCandidateChanged: liveSyncAction.schedule()
     onActiveActivityChanged: {
-        Qt.callLater(syncLiveActivity);
+        liveSyncAction.schedule();
         syncDashEditPage();
     }
     property bool launcherCycleEnabled: false
@@ -177,6 +334,12 @@ QtObject {
     readonly property real edgeCornerRadius: Math.round(cornerRadius * 0.75)
     property bool freeMode: false
     property bool dotMode: false
+    property bool popupMode: false
+    readonly property bool popupShowing: !root.popupMode || root.expanded || root.transientActive || root.stableActivities.length > 0
+    readonly property real dormantCrossOffset: -(Math.max(root.compactCross, 58) + 28)
+    readonly property var dormantCompactTarget: Object.assign(pillTarget(Math.min(120, Math.round(compactFaceThickness * 2.4)), compactFaceThickness), {
+        "offsetCross": root.dormantCrossOffset
+    })
     // Hosted in a bar: the sheet is flush with the band, so its near corners stay square.
     property bool embedded: false
     property bool notch: false
@@ -191,7 +354,10 @@ QtObject {
     onNotchWrapsChanged: {
         if (!notchWraps)
             faceSplits = ({});
+        systemStateContentLengths = ({});
     }
+    onEmbeddedChanged: systemStateContentLengths = ({})
+    onCompactFaceThicknessChanged: systemStateContentLengths = ({})
     readonly property real compactCross: notchWraps ? Math.max(compactFaceThickness, notchClearance) : compactFaceThickness
     property real dotSize: 48
     property real compactThickness: 38
@@ -218,9 +384,10 @@ QtObject {
     property string overviewFocusId: CacheData.dashFocusCardId || "calendar"
 
     onExpandedChanged: {
-        Qt.callLater(syncLiveActivity);
+        liveSyncAction.schedule();
         if (expanded)
             return;
+        pocketInteractionHeld = false;
         dashEditSession.active = false;
         dashNavigationFocused = false;
         if (CacheData.dashFocusCardId !== overviewFocusId)
@@ -231,6 +398,9 @@ QtObject {
     property string transientReturnActivity: ""
     property bool breakInterrupted: false
     property string suspendedActivity: ""
+    property string suspendedPocketKind: ""
+    property string suspendedPocketDiveSection: ""
+    property var suspendedPocketEntry: null
     property bool suspendedExpanded: false
     property bool suspendedKeyboardDismissRequested: false
     property int hoverOpenDelay: 150
@@ -269,7 +439,7 @@ QtObject {
     property int unreadNotificationCount: 0
     readonly property bool homeNotificationBadge: (root.dotMode || SettingsData.islandHomeGroupEnabled(root.barConfig, "notifications")) && unreadNotificationCount > 0
     readonly property bool homeWeatherEnabled: SettingsData.weatherEnabled && SettingsData.islandHomeGroupEnabled(root.barConfig, "weather")
-    readonly property real homeSlotMargin: homeCompactTight ? Theme.spacingS : Theme.spacingM
+    readonly property real homeSlotMargin: compactTight || (embedded && compactFaceThickness < Theme.buttonHeightS + Theme.spacingXS) ? Theme.spacingS : Theme.spacingM
     property real homeContentLength: 200
     property real mediaContentLength: 360
     property real dashboardAvailableWidth: 1920
@@ -301,6 +471,11 @@ QtObject {
     readonly property real notificationCompactMaxLength: mediaCompactMaxLength
 
     signal sessionStarted(string activityId)
+    signal windowActionRequested(string windowName, string mode)
+
+    function requestDeskWindow(windowName, mode = "") {
+        windowActionRequested(windowName, mode);
+    }
 
     function setHomeContentLength(length) {
         const next = Math.ceil(length);
@@ -506,7 +681,7 @@ QtObject {
     }
 
     readonly property var destinations: ["launcher", "controlcenter", "wallpaper", "weather", "wellbeing", "notificationcenter", "clipboard", "powermenu", "profiles"]
-    readonly property var blankClickOwners: ["live", "launcher", "controlcenter", "wallpaper", "notificationcenter", "clipboard", "powermenu"]
+    readonly property var blankClickOwners: ["live", "home", "media", "weather", "wellbeing", "profiles", "notification", "launcher", "controlcenter", "wallpaper", "notificationcenter", "clipboard", "powermenu"]
     readonly property var destinationDefaults: ({
             "launcher": {
                 "contentLength": 160,
@@ -592,7 +767,7 @@ QtObject {
 
     function setDestinationContentLength(activityId, length) {
         if (isSystemActivity(activityId)) {
-            setSystemStateContentLength(length);
+            setSystemStateContentLength(length, activityId);
             return;
         }
         const entry = destinationState[activityId];
@@ -640,15 +815,24 @@ QtObject {
         if (!entry)
             return;
         const pending = entry.pending;
+        const fromHover = pendingHoverActivity === activityId;
+        if (fromHover)
+            pendingHoverActivity = "";
         entry.ready = true;
         entry.pending = false;
         destinationRevision++;
         if (!pending)
             return;
-        requestActivity(activityId, true, entry.pendingKeyboardFocus);
+        if (fromHover && (!pointerInside || inputSuspended))
+            return;
+        const opened = requestActivity(activityId, true, entry.pendingKeyboardFocus);
+        if (fromHover && opened && expanded && !entry.pendingKeyboardFocus)
+            hoverExpanded = true;
     }
 
     function clearPendingRequests(exceptId) {
+        if (pendingHoverActivity !== "" && pendingHoverActivity !== exceptId)
+            pendingHoverActivity = "";
         let changed = false;
         for (const id of destinations) {
             const entry = destinationState[id];
@@ -714,7 +898,7 @@ QtObject {
         }
     }
 
-    readonly property real destinationCompactEndPad: root.isVertical ? Theme.spacingS : Math.max(root.compactFaceThickness / 2, Theme.spacingM) + Theme.spacingS
+    readonly property real destinationCompactEndPad: root.isVertical ? Theme.spacingS : (root.embedded ? Theme.spacingM : Math.max(root.compactFaceThickness / 2, Theme.spacingM) + Theme.spacingS)
 
     function destinationCompactLength(activityId) {
         return Math.ceil(Math.max(root.compactFaceThickness, destinationContentLength(activityId) + root.destinationCompactEndPad * 2));
@@ -759,7 +943,8 @@ QtObject {
     }
 
     function pillTarget(alongSize, crossSize) {
-        const radius = Math.min(crossSize / 2, root.pillRadius);
+        const hud = crossSize > root.compactFaceThickness + 2;
+        const radius = hud ? Math.min(crossSize * 0.36, root.cornerRadius) : Math.min(crossSize / 2, root.pillRadius);
         const radii = root.edgeRadii(root.notch ? 0 : radius, radius);
         return {
             "width": root.isVertical ? crossSize : alongSize,
@@ -882,12 +1067,17 @@ QtObject {
     }
 
     readonly property var controlCenterExpandedTarget: controlCenterTargetFor(controlCenterSheetWidth + controlCenterSheetInset)
-    readonly property var systemCompactTarget: pillTarget(root.isVertical ? 240 : (SettingsData.osdAlwaysShowValue ? 330 : 282) + notchGap, compactFaceThickness)
-    property real systemStateContentLength: 0
+    readonly property bool systemLevelInline: Goodies.usesInlineSystemLevel(activeActivity, Goodies.compactCrossForActivity(activeActivity, root.compactFaceThickness, root.isVertical, root.dotMode, (activeActivity === "volume" || activeActivity === "mediavolume") ? root.volumeReplaceStyle : "detailed", root.embedded), Theme.buttonHeightS + Theme.spacingXS, root.isVertical, root.notchGap, root.volumeReplaceStyle)
+    readonly property var systemCompactTarget: pillTarget(root.isVertical ? 240 : (root.systemLevelInline ? (SettingsData.osdAlwaysShowValue ? 252 : 232) : (SettingsData.osdAlwaysShowValue ? 336 : 316)) + notchGap, Goodies.compactCrossForActivity(activeActivity, root.compactFaceThickness, root.isVertical, root.dotMode, (activeActivity === "volume" || activeActivity === "mediavolume") ? root.volumeReplaceStyle : "detailed", root.embedded))
+    property var systemStateContentLengths: ({})
+    function systemStateLengthFor(activityId) {
+        const stored = activityId ? systemStateContentLengths[activityId] : 0;
+        return stored > 0 ? stored : Math.max(compactFaceThickness, 180);
+    }
     property real mediaPlaybackContentLength: mediaCompactMaxLength
-    readonly property var systemStateCompactTarget: pillTarget(Math.ceil(Math.max(compactFaceThickness, systemStateContentLength + destinationCompactEndPad * 2)), compactFaceThickness)
+    readonly property var systemStateCompactTarget: pillTarget(Math.ceil(Math.max(compactFaceThickness, systemStateLengthFor(activeActivity) + destinationCompactEndPad * 2)), Goodies.compactCrossForActivity(activeActivity, root.compactFaceThickness, root.isVertical, root.dotMode, undefined, root.embedded))
     readonly property var systemExpandedTarget: sheetTarget(460, 176)
-    readonly property var notificationCompactTarget: pillTarget(Math.ceil(Math.max(notificationCompactMinLength, Math.min(notificationCompactMaxLength, notificationContentLength))), compactFaceThickness)
+    readonly property var notificationCompactTarget: pillTarget(Math.ceil(Math.max(notificationCompactMinLength, Math.min(notificationCompactMaxLength, notificationContentLength))), Goodies.compactCrossForActivity("notification", root.compactFaceThickness, root.isVertical, root.dotMode, undefined, root.embedded))
     readonly property var notificationExpandedTarget: sheetTarget(520, 220)
     readonly property var notificationCenterExpandedTarget: dashboardTargetFor("notificationcenter")
     readonly property var clipboardExpandedTarget: sheetTarget(Math.min(dashboardAvailableWidth, ClipboardConstants.sizeWidth(SettingsData.clipboardSize)), Math.min(dashboardAvailableHeight, ClipboardConstants.sizeHeight(SettingsData.clipboardSize)))
@@ -895,48 +1085,54 @@ QtObject {
 
     readonly property bool systemActivityActive: isSystemActivity(activeActivity)
     readonly property bool notificationActive: activeActivity === "notification"
-    readonly property bool outsideClickCollapses: expanded && !notificationActive
+    readonly property bool outsideClickCollapses: expanded && !notificationActive && !dragPassthrough
     readonly property bool notificationHeldForSystem: root.systemActivityActive && root.transientReturnActivity === "notification"
     readonly property bool transientActive: systemActivityActive || notificationActive || liveActive
     readonly property bool timeoutSuspended: pointerInside || (expanded && !notificationActive)
-    readonly property bool activityOwnsBlankClicks: blankClickOwners.indexOf(activeActivity) !== -1
+    readonly property bool activityOwnsBlankClicks: expanded && !(hoverExpanded && notificationActive) && (pocketActive || blankClickOwners.indexOf(activeActivity) !== -1 || isSystemActivity(activeActivity))
     readonly property bool hoverExpandEnabled: root.interactionMode === "hybrid" && !root.systemActivityActive
     function compactBodyTargetFor(activityId) {
         if (root.usesDotFace(activityId))
             return dotCompactTarget;
         switch (activityId) {
         case "live":
-            return pillTarget(isVertical ? compactFaceThickness : Math.min(dashboardAvailableWidth, mediaCompactMaxLength, Math.max(compactFaceThickness, liveContentLength)), compactFaceThickness);
+            return pillTarget(isVertical ? compactFaceThickness : Math.min(dashboardAvailableWidth, mediaCompactMaxLength + 40, Math.max(compactFaceThickness, liveContentLength)), Goodies.compactCrossForActivity("live", root.compactFaceThickness, root.isVertical, root.dotMode, undefined, root.embedded));
         case "notification":
             return notificationCompactTarget;
         case "media":
             return mediaCompactTarget;
         case "mediaplayback":
-            return pillTarget(Math.ceil(Math.max(compactFaceThickness, Math.min(isVertical ? dashboardAvailableHeight : dashboardAvailableWidth, mediaCompactMaxLength, mediaPlaybackContentLength))), compactFaceThickness);
+            return pillTarget(Math.ceil(Math.max(compactFaceThickness, Math.min(isVertical ? dashboardAvailableHeight : dashboardAvailableWidth, Math.max(mediaCompactMaxLength, 380), mediaPlaybackContentLength))), Goodies.compactCrossForActivity("mediaplayback", root.compactFaceThickness, root.isVertical, root.dotMode, undefined, root.embedded));
         case "home":
             return homeCompactTarget;
         }
         if (systemLevelActivities.indexOf(activityId) !== -1)
             return systemCompactTarget;
         if (systemStateActivities.indexOf(activityId) !== -1)
-            return systemStateCompactTarget;
+            return pillTarget(Math.ceil(Math.max(compactFaceThickness, systemStateLengthFor(activityId) + destinationCompactEndPad * 2)), Goodies.compactCrossForActivity(activityId, root.compactFaceThickness, root.isVertical, root.dotMode, undefined, root.embedded));
         return isDestination(activityId) ? pillTarget(destinationCompactLength(activityId), compactFaceThickness) : homeCompactTarget;
     }
 
-    // Stable slots sit beside the face, so every compact face grows by their length.
+    // Stable slots sit beside the face, so every compact face grows by their length unless detached into sibling pods.
     function compactTargetFor(activityId) {
+        if (root.popupMode && !root.popupShowing)
+            return root.dormantCompactTarget;
         const body = compactBodyTargetFor(activityId);
-        const target = !stableSlotsLength || usesDotFace(activityId) ? body : Object.assign({}, body, isVertical ? {
-            height: Math.min(dashboardAvailableHeight, body.height + stableSlotsLength)
+        const inlineSlots = root.detachedPodsEnabled ? 0 : root.stableSlotsLength;
+        const inlineLeading = root.detachedPodsEnabled ? 0 : root.stableLeadingLength;
+        const popupIdleFace = root.popupMode && (activityId === "home" || activityId === "media");
+        const baseAlong = popupIdleFace ? 0 : (isVertical ? body.height : body.width);
+        const target = (!inlineSlots && !popupIdleFace) || usesDotFace(activityId) ? body : Object.assign({}, body, isVertical ? {
+            height: Math.min(dashboardAvailableHeight, Math.max(compactFaceThickness, baseAlong + inlineSlots))
         } : {
-            width: Math.min(dashboardAvailableWidth, body.width + stableSlotsLength)
+            width: Math.min(dashboardAvailableWidth, Math.max(compactFaceThickness, baseAlong + inlineSlots))
         });
         if (!notchWraps || usesDotFace(activityId))
             return target;
         // A face that splits opens its gap over the notch; any other hangs below it, unless the offset moves it clear.
         const split = faceSplits[splitKey(activityId)];
         if (split !== undefined) {
-            const skew = stableLeadingLength + body.width / 2 + split - target.width / 2 - (hardwareNotch.along - alongOffset);
+            const skew = inlineLeading + body.width / 2 + split - target.width / 2 - (hardwareNotch.along - alongOffset);
             const along = target.width + 2 * Math.abs(skew);
             // Pad the shorter ear so the pill keeps the sheet's centre and morphs evenly; slide it when that cannot fit.
             if (!underNotch(target.width, alongOffset) || Math.abs(alongOffset) + along / 2 > dashboardAvailableWidth / 2)
@@ -992,7 +1188,7 @@ QtObject {
         return isSystemActivity(activityId) ? systemExpandedTarget : dashboardTargetFor(activityId);
     }
 
-    readonly property var expandedTarget: expandedTargetFor(activeActivity)
+    readonly property var expandedTarget: pocketKind !== "" ? pocketTargetFor(pocketKind) : expandedTargetFor(activeActivity)
     readonly property var targetDescriptor: expanded ? expandedTarget : compactTarget
 
     function syncNotificationTimeout(restart) {
@@ -1063,6 +1259,11 @@ QtObject {
         hoverOpenTimer.stop();
         hoverCloseTimer.stop();
         keyboardDismissRequested = false;
+        pocketKind = "";
+        pocketDiveSection = "";
+        pocketEntry = null;
+        _dragPassthroughOwners = ({});
+        shelfDragHovering = false;
         expanded = false;
         keyboardYielded = false;
         launcherSessionActive = false;
@@ -1073,11 +1274,11 @@ QtObject {
 
     // The face a closed sheet lands on: media only when the user picked the media face.
     function idleActivity() {
-        return mediaAvailable && mediaPreferred ? "media" : "home";
+        return !root.popupMode && mediaAvailable && mediaPreferred ? "media" : "home";
     }
 
-    // A dot draws the same face for home and media, so a toggle would only change what the next click opens.
-    readonly property bool mediaFaceToggleAvailable: !dotMode && !expanded && mediaAvailable && (activeActivity === "home" || activeActivity === "media")
+    // A dot or pop-up island never swaps to the idle media face.
+    readonly property bool mediaFaceToggleAvailable: !dotMode && !popupMode && !expanded && mediaAvailable && (activeActivity === "home" || activeActivity === "media")
 
     function toggleMediaFace() {
         if (!mediaFaceToggleAvailable)
@@ -1090,14 +1291,14 @@ QtObject {
     function requestHoverExpand() {
         if (inputSuspended || hoverHeld || !hoverExpandEnabled || hoverExpandBlocked || activeActivity === "powermenu")
             return false;
-        if (notificationActive) {
-            hoverExpanded = true;
-            keyboardDismissRequested = false;
-            expanded = true;
-            hoverCloseTimer.stop();
-            notificationTimer.stop();
-            return true;
-        }
+        if (notificationActive)
+            return openPocket("notification", { hover: true, requestKeyboardFocus: false });
+        if (liveActive)
+            return openPocketForEntry(liveEntry, false, true);
+        if (activeActivity === "media")
+            return openPocket("media", { hover: true, requestKeyboardFocus: false });
+        if (activeActivity === "home")
+            return expandHomeDefault(false, true);
         if (!requestExpand(false))
             return false;
         hoverExpanded = true;
@@ -1109,6 +1310,9 @@ QtObject {
             return false;
         if (notificationActive) {
             hoverExpanded = false;
+            pocketKind = "";
+            pocketDiveSection = "";
+            pocketEntry = null;
             expanded = false;
             keyboardDismissRequested = false;
             syncNotificationTimeout(true);
@@ -1116,6 +1320,9 @@ QtObject {
         }
         if (liveActive && !selectedLiveEntry) {
             hoverExpanded = false;
+            pocketKind = "";
+            pocketDiveSection = "";
+            pocketEntry = null;
             expanded = false;
             keyboardDismissRequested = false;
             return true;
@@ -1137,16 +1344,29 @@ QtObject {
         if (inputSuspended)
             return false;
         if (systemActivityActive) {
-            syncTransientTimeout(true);
-            return false;
+            if (!Goodies.canExpandSystemActivity(activeActivity)) {
+                syncTransientTimeout(true);
+                return false;
+            }
+            const pk = Goodies.pocketKindForSystem(activeActivity);
+            if (pk) {
+                const sec = activeActivity === "bluetooth" ? "bluetooth" : activeActivity === "airplanemode" ? "network" : "";
+                return openPocket(pk, { requestKeyboardFocus: requestKeyboardFocus === true, diveSection: sec });
+            }
         }
         if (isDestination(activeActivity))
             return requestActivity(activeActivity, true, requestKeyboardFocus);
-        if (notificationActive && !notificationExpandAllowed)
-            return requestNotificationCenter(false);
-        const favourite = activeActivity === "home" ? dashDefaultActivity() : "";
-        if (favourite && requestActivity(favourite, true, requestKeyboardFocus))
-            return true;
+        if (notificationActive) {
+            if (!notificationExpandAllowed)
+                return requestNotificationCenter(false);
+            return openPocket("notification", { requestKeyboardFocus: requestKeyboardFocus === true });
+        }
+        if (liveActive)
+            return openPocket("live", { entry: liveEntry, requestKeyboardFocus: requestKeyboardFocus === true });
+        if (activeActivity === "media")
+            return openPocket("media", { requestKeyboardFocus: requestKeyboardFocus === true });
+        if (activeActivity === "home")
+            return expandHomeDefault(requestKeyboardFocus, false);
         hoverExpanded = false;
         clearPendingRequests("");
         hoverCloseTimer.stop();
@@ -1171,6 +1391,11 @@ QtObject {
         keyboardDismissRequested = false;
         keyboardYielded = false;
         expanded = false;
+        pocketKind = "";
+        pocketDiveSection = "";
+        pocketEntry = null;
+        _dragPassthroughOwners = ({});
+        shelfDragHovering = false;
         launcherSessionActive = false;
         clearPendingRequests("");
         if (notificationActive) {
@@ -1227,7 +1452,7 @@ QtObject {
             launcherSessionActive = false;
         clearPendingRequests(activityId);
 
-        if (activeActivity === activityId && expanded && shouldExpand === true) {
+        if (activeActivity === activityId && expanded && shouldExpand === true && pocketKind === "") {
             if (requestKeyboardFocus === true) {
                 keyboardDismissRequested = true;
                 hoverExpanded = false;
@@ -1237,6 +1462,8 @@ QtObject {
 
         if (destination && shouldExpand === true && !visualsReady(activityId)) {
             const entry = destinationState[activityId];
+            if (requestKeyboardFocus === true && pendingHoverActivity === activityId)
+                pendingHoverActivity = "";
             entry.pending = true;
             entry.pendingKeyboardFocus = requestKeyboardFocus === true;
             entry.requested = true;
@@ -1245,8 +1472,10 @@ QtObject {
             return true;
         }
 
-        if (requestKeyboardFocus === true)
+        if (requestKeyboardFocus === true) {
+            pendingHoverActivity = "";
             hoverExpanded = false;
+        }
         hoverOpenTimer.stop();
         hoverCloseTimer.stop();
         transientTimer.stop();
@@ -1254,6 +1483,9 @@ QtObject {
         keyboardDismissRequested = shouldExpand === true && requestKeyboardFocus === true;
         expanded = shouldExpand === true;
         activeActivity = activityId;
+        pocketKind = "";
+        pocketDiveSection = "";
+        pocketEntry = null;
         if ((activityId === "media" || activityId === "home") && shouldExpand !== true)
             mediaPreferred = activityId === "media";
         launcherSessionActive = activityId === "launcher" && expanded;
@@ -1372,11 +1604,20 @@ QtObject {
             finishTransient();
     }
 
-    function setSystemStateContentLength(length) {
+    function setSystemStateContentLength(length, activityId) {
         const next = Math.ceil(length);
-        if (!isFinite(next) || next <= 0 || Math.abs(next - systemStateContentLength) < 2)
+        if (!isFinite(next) || next <= 0 || !activityId)
             return;
-        systemStateContentLength = next;
+        const prev = systemStateContentLengths[activityId] ?? 0;
+        if (Math.abs(next - prev) < 2)
+            return;
+        const updated = Object.assign({}, systemStateContentLengths);
+        updated[activityId] = next;
+        systemStateContentLengths = updated;
+    }
+
+    function canRequestSystemActivity(activityId) {
+        return isSystemActivity(activityId) && (!expanded || notificationActive || activeActivity === activityId);
     }
 
     function setMediaPlaybackContentLength(length) {
@@ -1406,6 +1647,9 @@ QtObject {
             hoverOpenTimer.stop();
             hoverCloseTimer.stop();
             keyboardDismissRequested = false;
+            pocketKind = "";
+            pocketDiveSection = "";
+            pocketEntry = null;
             expanded = false;
         }
 
@@ -1429,6 +1673,9 @@ QtObject {
             return;
         notificationTimer.stop();
         suspendedActivity = "";
+        suspendedPocketKind = "";
+        suspendedPocketDiveSection = "";
+        suspendedPocketEntry = null;
         suspendedExpanded = false;
         suspendedKeyboardDismissRequested = false;
     }
@@ -1443,10 +1690,22 @@ QtObject {
         clearPendingRequests("");
         transientTimer.stop();
         suspendedActivity = activeActivity;
+        suspendedPocketKind = pocketKind;
+        suspendedPocketDiveSection = pocketDiveSection;
+        suspendedPocketEntry = pocketEntry;
         suspendedExpanded = expanded;
         suspendedKeyboardDismissRequested = keyboardDismissRequested;
         launcherSessionActive = false;
         keyboardDismissRequested = false;
+        if (notificationExpandAllowed) {
+            pocketKind = "notification";
+            pocketDiveSection = "";
+            pocketEntry = null;
+        } else {
+            pocketKind = "";
+            pocketDiveSection = "";
+            pocketEntry = null;
+        }
         expanded = notificationExpandAllowed;
         activeActivity = "notification";
         syncNotificationTimeout(true);
@@ -1469,9 +1728,18 @@ QtObject {
         const suspendedFace = suspendedActivity === "home" || suspendedActivity === "media";
         const nextActivity = !suspendedActivity || (suspendedFace && !nextExpanded) ? idleActivity() : suspendedActivity === "media" || suspendedActivity === "live" ? resolvedReturnActivity(suspendedActivity) : suspendedActivity;
         const nextKeyboardDismissRequested = nextExpanded && suspendedKeyboardDismissRequested;
+        const restorePocketKind = nextExpanded ? suspendedPocketKind : "";
+        const restorePocketDiveSection = nextExpanded ? suspendedPocketDiveSection : "";
+        const restorePocketEntry = nextExpanded ? suspendedPocketEntry : null;
         suspendedActivity = "";
+        suspendedPocketKind = "";
+        suspendedPocketDiveSection = "";
+        suspendedPocketEntry = null;
         suspendedExpanded = false;
         suspendedKeyboardDismissRequested = false;
+        pocketKind = restorePocketKind;
+        pocketDiveSection = restorePocketDiveSection;
+        pocketEntry = restorePocketEntry;
         expanded = nextExpanded;
         keyboardDismissRequested = nextKeyboardDismissRequested;
         activeActivity = nextActivity;
@@ -1557,6 +1825,14 @@ QtObject {
             hoverHeld = false;
             slotHoverCount = 0;
             hoverOpenTimer.stop();
+            if (pendingHoverActivity !== "") {
+                const pendingEntry = destinationState[pendingHoverActivity];
+                pendingHoverActivity = "";
+                if (pendingEntry?.pending) {
+                    pendingEntry.pending = false;
+                    destinationRevision++;
+                }
+            }
             if (hoverExpanded && expanded)
                 hoverCloseTimer.restart();
             return;
@@ -1589,6 +1865,16 @@ QtObject {
         onTriggered: {
             if (!root.pointerInside && root.hoverExpanded)
                 root.requestHoverCollapse();
+        }
+    }
+
+    property Timer pocketAutoCloseTimer: Timer {
+        interval: root.pocketAutoCloseDelay
+        repeat: false
+        running: root.pocketAutoCloseWanted
+        onTriggered: {
+            if (root.pocketAutoCloseWanted)
+                root.requestCollapse();
         }
     }
 

@@ -62,7 +62,7 @@ Item {
     }
 
     // A dot only has room for the island's own groups.
-    readonly property bool islandTakesBarWidgets: dankIslandOwnsSelectedBarCenter && !SettingsData.isDotBarConfig(selectedBarConfig)
+    readonly property bool islandTakesBarWidgets: dankIslandOwnsSelectedBarCenter && !SettingsData.isCompanionIslandConfig(selectedBarConfig)
     // Bar widgets the island already rebuilds as its own groups.
     readonly property var islandActivityWidgetIds: ["music", "clock", "workspaceSwitcher", "weather", "battery", "notificationButton", "privacyIndicator", "keyboard_layout_name", "systemTray", "controlCenterButton"]
 
@@ -72,10 +72,10 @@ Item {
         const bc = SettingsData.getBarConfig(selectedBarId);
         if (!SettingsData.isIslandBarConfig(bc))
             return false;
-        return SettingsData.isDotBarConfig(bc) || !SettingsData.islandSetting(bc, "islandSatellitesEnabled");
+        return SettingsData.isCompanionIslandConfig(bc) || !SettingsData.islandSetting(bc, "islandSatellitesEnabled");
     }
 
-    readonly property var selectableBars: SettingsData.barConfigs.filter(cfg => cfg.enabled || !SettingsData.isDotBarConfig(cfg))
+    readonly property var selectableBars: SettingsData.barConfigs.filter(cfg => (cfg.enabled || !SettingsData.isDotBarConfig(cfg)) && !SettingsData.isPopupIslandConfig(cfg))
     property bool hasMultipleBars: selectableBars.length > 1
     property int pluginCatalogRevision: 0
 
@@ -453,7 +453,7 @@ Item {
         const definition = Object.assign({
             "islandGroup": true
         }, BarWidgetCatalog.islandGroup(id));
-        if (SettingsData.isDotBarConfig(selectedBarConfig))
+        if (SettingsData.isCompanionIslandConfig(selectedBarConfig))
             delete definition.settings;
         return definition;
     }

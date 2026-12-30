@@ -6,10 +6,11 @@ MouseArea {
     id: root
 
     required property var controller
+    property bool blocksHoverExpand: true
     property bool hoverCounted: false
 
     function syncHover() {
-        const wanted = root.enabled && root.visible && root.containsMouse;
+        const wanted = root.enabled && root.visible && root.containsMouse && root.blocksHoverExpand;
         if (wanted === root.hoverCounted)
             return;
         root.hoverCounted = wanted;
@@ -26,6 +27,7 @@ MouseArea {
     onContainsMouseChanged: syncHover()
     onEnabledChanged: syncHover()
     onVisibleChanged: syncHover()
+    onBlocksHoverExpandChanged: syncHover()
     Component.onDestruction: {
         if (hoverCounted)
             controller.slotHoverExited();

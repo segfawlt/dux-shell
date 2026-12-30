@@ -13,6 +13,8 @@ DestinationCompact {
     required property var systemModel
     // surfaceVariantText is tinted for theme surfaces, so any other fill gets the foreground at a similar emphasis.
     readonly property color variantForeground: Qt.colorEqual(root.foreground, Theme.surfaceText) ? Theme.surfaceVariantText : Theme.withAlpha(root.foreground, Theme.surfaceTextMedium.a)
+    readonly property real actionSize: root.isVertical || root.dense ? Math.min(Theme.buttonHeightXS, Math.max(Theme.iconSizeSmall, root.compactCross - Theme.spacingXS * 2)) : Math.min(Theme.buttonHeightS, Math.max(Theme.iconSizeSmall, root.compactCross - Theme.spacingXS * 2))
+    readonly property real actionGlyphSize: root.actionSize >= Theme.buttonHeightS ? Theme.iconSize : Math.max(Theme.iconSizeSmall - Theme.spacingXS, Math.min(Theme.iconSizeMedium, root.actionSize - Theme.spacingXS * 2))
 
     activityId: root.systemModel.kind
     iconName: root.systemModel.iconName
@@ -29,7 +31,7 @@ DestinationCompact {
     StyledText {
         id: labelMeasurer
         visible: false
-        font.pixelSize: Theme.fontSizeMedium
+        font.pixelSize: root.dense ? Theme.fontSizeSmall : Theme.fontSizeMedium
         font.weight: Theme.fontWeightMedium
     }
 
@@ -44,7 +46,9 @@ DestinationCompact {
 
             OsdIcon {
                 visible: SettingsData.wellbeingBreakAllowSnooze
-                width: root.isVertical ? Theme.buttonHeightXS : Theme.buttonHeightS
+                width: root.actionSize
+                height: root.actionSize
+                glyphSize: root.actionGlyphSize
                 interactive: true
                 tonal: false
                 iconName: "snooze"
@@ -55,7 +59,9 @@ DestinationCompact {
 
             OsdIcon {
                 visible: SettingsData.wellbeingBreakAllowSkip
-                width: root.isVertical ? Theme.buttonHeightXS : Theme.buttonHeightS
+                width: root.actionSize
+                height: root.actionSize
+                glyphSize: root.actionGlyphSize
                 interactive: true
                 tonal: false
                 iconName: "skip_next"

@@ -36,7 +36,7 @@ QtObject {
     property string _lastVolumeWingKind: "volume"
     readonly property string volumeWingEntryId: Goodies.driveActivityId("vol-" + (root.controller.screen?.name ?? "default") + "_" + (root.controller.barConfig?.id ?? "island"))
     onMediaVolumeOsdStyleChanged: {
-        if (root.mediaVolumeOsdStyle === "replace")
+        if (root.mediaVolumeOsdStyle === "replace" || root.mediaVolumeOsdStyle === "popout")
             root.clearVolumeWings();
         else
             IslandActivityService.remove(root.mediaVolumeOsdStyle === "ring" ? "volumepeek-bar" : "volumepeek-ring", root.volumeWingEntryId);
@@ -206,24 +206,85 @@ QtObject {
         }
         return "";
     }
-    // Level pulses carry their own controls, so only state pulses link out.
     readonly property string controlCenterSection: {
         switch (kind) {
+        case "volume":
+        case "mediavolume":
+        case "audiooutput":
+            return "audioOutput";
+        case "brightness":
+            return "brightnessSlider_default";
         case "mic":
-        case "privacy":
             return "audioInput";
+        case "privacy":
+            return PrivacyService.microphoneActive ? "audioInput" : "";
         case "powerprofile":
         case "charging":
         case "lowbattery":
             return "battery";
         case "bluetooth":
             return "bluetooth";
+        case "airplanemode":
+            return "network";
         case "idleinhibitor":
             return "idleInhibitor";
         case "dnd":
             return "doNotDisturb";
         }
         return "";
+    }
+    readonly property bool hasQuickToggle: {
+        switch (kind) {
+        case "dnd":
+        case "idleinhibitor":
+            return true;
+        case "airplanemode":
+            return DMSService.rfkillStateInitialized;
+        case "privacy":
+            return PrivacyService.microphoneActive && !!AudioService.source?.audio;
+        case "powerprofile":
+            return PowerProfileWatcher.available;
+        case "keyboardlayout":
+            return KeyboardLayoutService.available;
+        }
+        return false;
+    }
+    readonly property bool hasExpandedDetails: root.levelActivity || kind === "mediaplayback" || root.hasQuickToggle || root.controlCenterSection !== "" || Goodies.pocketKindForSystem(kind) !== ""
+
+    function toggleQuickState() {
+        switch (kind) {
+        case "dnd":
+            SessionData.suppressOSDTemporarily();
+            SessionData.setDoNotDisturb(!SessionData.doNotDisturb);
+            return true;
+        case "idleinhibitor":
+            SessionData.suppressOSDTemporarily();
+            SessionService.toggleIdleInhibit();
+            return true;
+        case "airplanemode":
+            if (!DMSService.rfkillStateInitialized)
+                return false;
+            SessionData.suppressOSDTemporarily();
+            DMSService.toggleAirplaneMode();
+            return true;
+        case "privacy":
+            if (!PrivacyService.microphoneActive || !AudioService.source?.audio)
+                return false;
+            SessionData.suppressOSDTemporarily();
+            AudioService.toggleMicMute();
+            return true;
+        case "powerprofile":
+            if (!PowerProfileWatcher.available)
+                return false;
+            SessionData.suppressOSDTemporarily();
+            return PowerProfileWatcher.cycleProfile();
+        case "keyboardlayout":
+            if (!KeyboardLayoutService.available)
+                return false;
+            KeyboardLayoutService.cycle();
+            return true;
+        }
+        return false;
     }
 
     property string _audioOutputName: ""
@@ -319,6 +380,10 @@ QtObject {
         if (!root.enabled || SessionData.suppressOSD)
             return false;
         const style = root.mediaVolumeOsdStyle;
+        if (style === "popout") {
+            root.clearVolumeWings();
+            return false;
+        }
         const source = style === "ring" ? "volumepeek-ring" : "volumepeek-bar";
         const excluded = root.controller.presentationSession?.excludedSources ?? [];
         const inlineWing = Goodies.shouldUseInlineVolumeWing(style, {
@@ -378,11 +443,16 @@ QtObject {
     }
 
     function open(activityKind) {
+        if (!controller.canRequestSystemActivity(activityKind))
+            return false;
         if (activityKind === "volume" || activityKind === "mediavolume")
             root.clearVolumeWings();
-        if (!controller.requestSystemActivity(activityKind))
-            return false;
+        const previousKind = kind;
         kind = activityKind;
+        if (!controller.requestSystemActivity(activityKind)) {
+            kind = previousKind;
+            return false;
+        }
         return true;
     }
 
@@ -402,6 +472,27 @@ QtObject {
             return;
         case "brightness":
             BrightnessService.setGroupBrightness(Math.round(clampedRatio * maximum), BrightnessService.screenTargets(controller.screen), true);
+            return;
+        }
+    }
+
+    function step(direction) {
+        if (!available || !direction)
+            return;
+        SessionData.suppressOSDTemporarily();
+        switch (kind) {
+        case "volume":
+            AudioService.setVolume(Math.max(0, Math.min(maximum, Math.round(value + direction * AudioService.wheelVolumeStep))));
+            return;
+        case "mic":
+            AudioService.setMicVolume(Math.max(0, Math.min(maximum, Math.round(value + direction * AudioService.wheelVolumeStep))));
+            return;
+        case "mediavolume":
+            if (mediaPlayer)
+                mediaPlayer.volume = Math.max(0, Math.min(1, (mediaPlayer.volume ?? 0) + direction * (AudioService.wheelVolumeStep / 100)));
+            return;
+        case "brightness":
+            BrightnessService.setGroupBrightness(Math.max(minimum, Math.min(maximum, Math.round(value + direction * 5))), BrightnessService.screenTargets(controller.screen), true);
             return;
         }
     }
@@ -494,8 +585,14 @@ QtObject {
         function onActionInvoked(source, id, action) {
             if ((source !== "volumepeek-bar" && source !== "volumepeek-ring") || id !== root.volumeWingEntryId || action !== "expand")
                 return;
+            if (root.controller.inputSuspended)
+                return;
             root.clearVolumeWings();
-            root.open(root._lastVolumeWingKind || "volume");
+            root.kind = root._lastVolumeWingKind || "volume";
+            root.controller.openPocket("audioOutput", {
+                requestKeyboardFocus: true,
+                diveSection: "audioOutput"
+            });
         }
     }
 

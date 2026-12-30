@@ -25,14 +25,17 @@ Item {
     readonly property color hoverLayer: Theme.withAlpha(root.foreground, Theme.surfaceTextHover.a)
     readonly property color pressedLayer: Theme.withAlpha(root.foreground, Theme.stateLayerPressed)
 
-    readonly property bool tight: root.controller.homeCompactTight
+    readonly property bool tight: root.controller.homeCompactTight || (root.controller.embedded && root.controller.compactFaceThickness < Theme.buttonHeightS + Theme.spacingXS)
     readonly property real slotSize: root.tight ? Theme.iconSize : Theme.iconSizeLarge
     readonly property real textSize: root.tight ? Theme.fontSizeSmall : Theme.fontSizeMedium
     readonly property real iconSize: root.textSize + Theme.spacingXS
     readonly property real statusIconSize: root.textSize + Theme.spacingXXS
 
+    readonly property bool privacySlotEnabled: root.controller.homeLeftGroups.indexOf("privacy") !== -1 || root.controller.homeRightGroups.indexOf("privacy") !== -1
+
     Ref {
         service: PrivacyService
+        active: root.privacySlotEnabled
     }
     readonly property real groupSpacing: root.controller.homeSlotMargin
     readonly property bool isVertical: root.controller.isVertical
@@ -252,33 +255,69 @@ Item {
         return direction;
     }
 
-    function activateGroup(groupId) {
+    function activateGroup(groupId, modifiers, connectivityType) {
+        const direct = (modifiers & Qt.ShiftModifier) !== 0;
         switch (groupId) {
         case "media":
             if (root.controller.mediaAvailable) {
-                root.controller.requestActivity("media", true, true);
+                if (direct)
+                    root.controller.requestActivity("media", true, true);
+                else
+                    root.controller.openPocket("media", { requestKeyboardFocus: true });
                 return;
             }
             root.controller.requestLauncher("", "", false);
             return;
         case "weather":
-            root.controller.requestWeather(false);
+            if (direct)
+                root.controller.requestWeather(false);
+            else
+                root.controller.openPocket("weather", { requestKeyboardFocus: true });
             return;
         case "notifications":
-            root.controller.requestNotificationCenter(false);
+            if (direct)
+                root.controller.requestNotificationCenter(false);
+            else
+                root.controller.openPocket("notifications", { requestKeyboardFocus: true });
             return;
         case "volume":
+            if (direct)
+                root.controller.requestControlCenter("audioOutput", false);
+            else {
+                if (!root.controller.systemActivityActive)
+                    root.systemModel.kind = "volume";
+                root.controller.openPocket("audioOutput", { requestKeyboardFocus: true, diveSection: "audioOutput" });
+            }
+            return;
         case "brightness":
-            root.systemModel.open(groupId);
+            if (direct)
+                root.controller.requestControlCenter("brightnessSlider_default", false);
+            else
+                root.controller.openPocket("brightness", { requestKeyboardFocus: true, diveSection: "brightnessSlider_default" });
             return;
         case "privacy":
-            root.controller.requestControlCenter("audioInput", false);
+            if (direct)
+                root.controller.requestControlCenter("audioInput", false);
+            else
+                root.controller.openPocket("audioInput", { requestKeyboardFocus: true, diveSection: "audioInput" });
             return;
+        case "status": {
+            const isConn = root.controller.homeStatusContent === "connectivity";
+            const section = isConn ? (connectivityType === "bluetooth" ? "bluetooth" : "network") : "battery";
+            if (direct)
+                root.controller.requestControlCenter(section, false);
+            else
+                root.controller.openPocket(isConn ? "connectivity" : "battery", { requestKeyboardFocus: true, diveSection: section });
+            return;
+        }
         case "keyboardLayout":
             KeyboardLayoutService.cycle();
             return;
         }
-        root.controller.requestControlCenter("", false);
+        if (direct)
+            root.controller.openHomeDirect();
+        else
+            root.controller.expandHomeDefault(true, false);
     }
 
     function adjustSystemLevel(activityId, delta) {
@@ -504,9 +543,10 @@ Item {
 
         required property var group
 
-        enabled: !group.isClock
+        enabled: !group.isTray
+        blocksHoverExpand: !group.isClock
         controller: root.controller
-        acceptedButtons: group.isTray ? Qt.NoButton : (Qt.LeftButton | Qt.MiddleButton)
+        acceptedButtons: group.isTray ? Qt.NoButton : (Qt.LeftButton | Qt.MiddleButton | (root.controller.mediaFaceToggleAvailable ? Qt.RightButton : Qt.NoButton))
 
         function connectivityTypeAt(event) {
             const clickPos = group.vertical ? event.y : event.x;
@@ -515,9 +555,21 @@ Item {
         }
 
         onClicked: event => {
+            if (event.button === Qt.RightButton) {
+                root.controller.toggleMediaFace();
+                return;
+            }
             if (event.button === Qt.MiddleButton) {
                 if (group.usesConnectivity)
                     root.toggleConnectivity(connectivityTypeAt(event));
+                if (group.usesBattery && PowerProfileWatcher.available) {
+                    SessionData.suppressOSDTemporarily();
+                    PowerProfileWatcher.cycleProfile();
+                }
+                if (group.isNotifications) {
+                    SessionData.suppressOSDTemporarily();
+                    SessionData.setDoNotDisturb(!SessionData.doNotDisturb, 0);
+                }
                 if (group.isPrivacy && PrivacyService.microphoneActive && AudioService.source?.audio) {
                     SessionData.suppressOSDTemporarily();
                     AudioService.toggleMicMute();
@@ -542,7 +594,7 @@ Item {
                 workspaces.switchTo(pager.entryAt(point.x, point.y));
                 return;
             }
-            root.activateGroup(group.groupId);
+            root.activateGroup(group.groupId, event.modifiers, group.usesConnectivity ? connectivityTypeAt(event) : "");
         }
         onWheel: wheel => {
             if (group.isWorkspaces) {
@@ -615,10 +667,16 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: group.vertical ? root.slotSize : parent.width + Theme.spacingS
-            height: group.vertical ? parent.height + Theme.spacingXS : root.slotSize
+            height: group.vertical ? parent.height + Theme.spacingXS : (group.usesInlineMedia ? Math.max(Theme.iconSize, root.controller.compactFaceThickness - (root.controller.embedded ? Theme.spacingXS * 2 : Theme.spacingS)) : root.slotSize)
             radius: group.vertical ? Theme.cornerRadius : Theme.fullRadius(width, height)
-            color: groupArea.containsMouse ? root.hoverLayer : "transparent"
-            visible: !group.isClock && !group.isTray && (group.vertical || !group.usesBattery)
+            color: {
+                if (group.usesInlineMedia)
+                    return groupArea.containsMouse ? Theme.blend(Theme.chipSurface, root.foreground, 0.14) : Theme.withAlpha(Theme.chipSurface, 0.72);
+                return groupArea.containsMouse ? root.hoverLayer : "transparent";
+            }
+            border.width: group.usesInlineMedia && !group.vertical ? Theme.dividerWidth : 0
+            border.color: groupArea.containsMouse ? Theme.outlineButton : Theme.outlineVariant
+            visible: !group.isTray && (group.vertical || !group.usesBattery)
         }
 
         Grid {
@@ -667,7 +725,7 @@ Item {
                     mediaModel: root.mediaModel
                     dense: true
                     isVertical: group.vertical
-                    artworkSize: root.iconSize + Theme.spacingXS
+                    artworkSize: Math.max(Theme.iconSizeSmall - Theme.spacingXXS, Math.min(root.iconSize + (root.tight ? Theme.spacingXXS : Theme.spacingXS), root.controller.compactFaceThickness - (root.controller.embedded ? Theme.spacingS + Theme.spacingXXS : Theme.spacingM)))
                     artworkShape: root.controller.mediaArtworkShape
                     visualizerMode: root.controller.mediaVisualizerMode
                     titleMode: root.controller.mediaTitleMode
@@ -1258,14 +1316,8 @@ Item {
             id: slotRepeater
 
             model: root.isVertical ? [] : root.slots
-            onItemAdded: {
-                if (root.controller.notchGap > 0)
-                    root.cellRevision++;
-            }
-            onItemRemoved: {
-                if (root.controller.notchGap > 0)
-                    root.cellRevision++;
-            }
+            onItemAdded: root.cellRevision++
+            onItemRemoved: root.cellRevision++
 
             Item {
                 id: slotCell
@@ -1276,11 +1328,38 @@ Item {
                 readonly property real spacer: !root.splitInside && root.splitIndex === slotCell.index ? root.boundaryGap : 0
                 readonly property var clock: cellSlot.item?.clock ?? null
                 readonly property real baseWidth: cellSlot.item?.baseWidth ?? cellSlot.width
+                readonly property bool isInlineMediaCell: slotCell.modelData?.id === "media" && root.inlineNowPlaying && root.controller.mediaAvailable
+                readonly property bool prevWasInlineMedia: {
+                    root.cellRevision;
+                    for (let i = slotCell.index - 1; i >= 0; i--) {
+                        if (slotRepeater.itemAt(i)?.shown)
+                            return root.slots[i]?.id === "media" && root.inlineNowPlaying && root.controller.mediaAvailable;
+                    }
+                    return false;
+                }
+                readonly property bool hasPrevVisible: {
+                    root.cellRevision;
+                    for (let i = 0; i < slotCell.index; i++) {
+                        if (slotRepeater.itemAt(i)?.shown)
+                            return true;
+                    }
+                    return false;
+                }
+                readonly property bool dividerShown: slotCell.shown && slotCell.index > 0 && slotCell.spacer === 0 && !slotCell.isInlineMediaCell && !slotCell.prevWasInlineMedia && slotCell.hasPrevVisible
 
                 anchors.verticalCenter: parent?.verticalCenter
                 visible: slotCell.shown
                 width: slotCell.spacer + cellSlot.width
                 height: cellSlot.height
+
+                Rectangle {
+                    visible: slotCell.dividerShown
+                    x: -root.groupSpacing / 2 - width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.dividerWidth
+                    height: Math.round(root.slotSize * 0.48)
+                    color: Theme.withAlpha(root.foreground, 0.14)
+                }
 
                 HomeSlot {
                     id: cellSlot

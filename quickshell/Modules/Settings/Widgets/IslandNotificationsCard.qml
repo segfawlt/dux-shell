@@ -34,17 +34,31 @@ SettingsCard {
 
     SettingsButtonGroupRow {
         settingKey: root.keyPrefix + "MediaVolumeOsd"
-        tags: ["island", "volume", "media", "music", "osd", "inline", "bar", "ring", "replace", "playing"]
+        tags: ["island", "volume", "media", "music", "osd", "inline", "bar", "ring", "replace", "popout", "playing"]
         visible: root.store.setting("islandSystemOsd")
         resetStore: root.store
         resetKeys: ["islandMediaVolumeOsd"]
         text: I18n.tr("Volume", "island settings: volume indicator style while media plays")
         description: I18n.tr("Keep media visible with an inline right-edge indicator while playback is active", "island settings: inline volume style while media plays description")
-        model: [I18n.tr("Bar", "island settings: inline volume bar wing option"), I18n.tr("Ring", "island settings: inline volume ring wing option"), I18n.tr("Replace", "island settings: full island volume takeover option")]
-        values: ["bar", "ring", "replace"]
+        model: [I18n.tr("Bar", "island settings: inline volume bar wing option"), I18n.tr("Ring", "island settings: inline volume ring wing option"), I18n.tr("Replace", "island settings: full island volume takeover option"), I18n.tr("Floating")]
+        values: ["bar", "ring", "replace", "popout"]
         value: root.store.setting("islandMediaVolumeOsd")
         fallbackValue: "bar"
         onValueSelected: value => root.store.apply("islandMediaVolumeOsd", value)
+    }
+
+    SettingsButtonGroupRow {
+        settingKey: root.keyPrefix + "VolumeReplaceStyle"
+        tags: ["island", "volume", "replace", "compact", "detailed"]
+        visible: root.store.setting("islandSystemOsd") && root.store.setting("islandMediaVolumeOsd") === "replace"
+        resetStore: root.store
+        resetKeys: ["islandVolumeReplaceStyle"]
+        text: I18n.tr("Style")
+        model: [I18n.tr("Compact", "adjective, dock style option, also notification compact mode toggle"), I18n.tr("Detailed")]
+        values: ["compact", "detailed"]
+        value: root.store.setting("islandVolumeReplaceStyle") === "compact" ? "compact" : "detailed"
+        fallbackValue: "detailed"
+        onValueSelected: value => root.store.apply("islandVolumeReplaceStyle", value)
     }
 
     SettingsToggleRow {
@@ -110,14 +124,39 @@ SettingsCard {
         onToggled: checked => root.store.apply("islandPrivacyPulse", checked)
     }
 
-    SettingsToggleRow {
-        settingKey: root.keyPrefix + "UsbPopup"
-        tags: ["island", "usb", "drive", "storage", "mount", "eject", "devices"]
+    SettingsButtonGroupRow {
+        settingKey: root.keyPrefix + "UsbMode"
+        tags: ["island", "usb", "drive", "storage", "mount", "eject", "devices", "notification"]
+        visible: root.store.setting("islandActivitiesEnabled")
+        resetStore: root.store
+        resetKeys: ["islandUsbMode", "islandUsbPopup"]
         text: I18n.tr("Devices")
         description: I18n.tr("Show newly mounted removable drives with open and disconnect actions", "island settings: removable usb drive popup toggle description")
+        model: [I18n.tr("Pinned"), I18n.tr("Notification", "island notification face: fallback app name"), I18n.tr("Off")]
+        values: ["tile", "notification", "off"]
+        value: root.store.setting("islandUsbPopup") === false ? "off" : (root.store.setting("islandUsbMode") || "tile")
+        fallbackValue: "tile"
+        onValueSelected: value => {
+            root.store.apply("islandUsbMode", value);
+            root.store.apply("islandUsbPopup", value !== "off");
+        }
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "VpnPod"
+        tags: ["island", "vpn", "tailscale", "network", "connected", "pod"]
+        text: I18n.tr("VPN", "virtual private network, widget and page title")
         visible: root.store.setting("islandActivitiesEnabled")
-        checked: root.store.setting("islandUsbPopup")
-        onToggled: checked => root.store.apply("islandUsbPopup", checked)
+        checked: root.store.setting("islandVpnPod") === true
+        onToggled: checked => root.store.apply("islandVpnPod", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "PocketAutoClose"
+        tags: ["island", "pocket", "close", "timeout", "idle", "auto"]
+        text: I18n.tr("Auto-close")
+        checked: root.store.setting("islandPocketAutoClose") !== false
+        onToggled: checked => root.store.apply("islandPocketAutoClose", checked)
     }
 
     SettingsToggleRow {
@@ -128,6 +167,16 @@ SettingsCard {
         visible: root.store.setting("islandActivitiesEnabled")
         checked: root.store.setting("islandRecordingWing")
         onToggled: checked => root.store.apply("islandRecordingWing", checked)
+    }
+
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "Screenshots"
+        tags: ["island", "screenshot", "capture", "preview", "annotate", "shelf"]
+        text: I18n.tr("Screenshots")
+        description: I18n.tr("Preview captures in the island with drag-out and quick actions", "island settings: screenshot activity toggle description")
+        visible: root.store.setting("islandActivitiesEnabled")
+        checked: root.store.setting("islandScreenshots") !== false
+        onToggled: checked => root.store.apply("islandScreenshots", checked)
     }
 
     SettingsToggleRow {

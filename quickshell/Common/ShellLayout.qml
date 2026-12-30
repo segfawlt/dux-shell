@@ -57,8 +57,9 @@ Singleton {
     }
     // Largest screen-corner radius that clears window corners and floating bars on every screen.
     readonly property real screenCornerLimit: CornerClearance.screenLimit(layouts, Theme.windowCornerLimit, Theme.windowRadius, config => root.barSpansEdge(config))
-    readonly property var islandKeys: layouts.reduce((keys, layout) => keys.concat(layout.instances.filter(instance => instance.hostsIsland && !instance.free).map(instance => instance.key)), [])
+    readonly property var islandKeys: layouts.reduce((keys, layout) => keys.concat(layout.instances.filter(instance => instance.hostsIsland && !instance.free && !instance.popup).map(instance => instance.key)), [])
     readonly property var freeIslandKeys: layouts.reduce((keys, layout) => keys.concat(layout.instances.filter(instance => instance.free).map(instance => instance.key)), [])
+    readonly property var popupIslandKeys: layouts.reduce((keys, layout) => keys.concat(layout.instances.filter(instance => instance.popup).map(instance => instance.key)), [])
 
     onScreensChanged: updateMaximizedScreens()
     Component.onCompleted: {
@@ -119,16 +120,20 @@ Singleton {
     }
 
     function instance(key) {
-        const [screenName, barId] = JSON.parse(key);
-        return forScreen(screenName)?.instances.find(instance => instance.barId === barId) ?? null;
+        const [screenName, barId, variant] = JSON.parse(key);
+        return forScreen(screenName)?.instances.find(instance => instance.barId === barId && (variant === "popup") === !!instance.delegatedPopup) ?? null;
     }
 
     function forConfig(screen, barId) {
-        return forScreen(screen)?.instances.find(instance => instance.barId === barId) ?? null;
+        return forScreen(screen)?.instances.find(instance => instance.barId === barId && !instance.delegatedPopup) ?? null;
     }
 
     function edge(screen, side) {
         return forScreen(screen)?.edges[side] ?? null;
+    }
+
+    function popupEdgeClearance(screen, side) {
+        return Resolver.popupEdgeClearance(forScreen(screen), side, SettingsData.frameThickness);
     }
 
     function assignedScreens(config) {
@@ -201,7 +206,7 @@ Singleton {
         const near = layout.edges[side].reservation;
         const far = adjacentBar(screen, opposite, config) ? layout.edges[opposite].reservation : 0;
         const deficit = (side === "top" || side === "bottom" ? layout.screen.height : layout.screen.width) - length;
-        const order = id => layout.instances.find(instance => instance.barId === id)?.configOrder ?? 0;
+        const order = id => layout.instances.find(instance => instance.barId === id && !instance.delegatedPopup)?.configOrder ?? 0;
         let tucked;
         if (deficit >= near + far - 1)
             tucked = true;
@@ -240,7 +245,7 @@ Singleton {
         const edge = position === undefined ? (primaryBar?.position ?? 0) : position;
         const gap = spacing === undefined ? (primaryBar?.spacing ?? 4) : spacing;
         const trigger = Resolver.popupTrigger(pos, screen, thickness, width, gap, edge, config, primaryBar, SettingsData.connectedFrameModeActive);
-        const offset = forScreen(screen)?.instances.find(instance => instance.barId === config?.id)?.rowOffset ?? 0;
+        const offset = forScreen(screen)?.instances.find(instance => instance.barId === config?.id && !instance.delegatedPopup)?.rowOffset ?? 0;
         switch (edge) {
         case 0:
             trigger.y += offset;

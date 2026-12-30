@@ -299,3 +299,103 @@ test("a top bar avoiding the notch reserves at least the notch height wherever i
     const framed = resolve([bar("top")], { ...notch, effectiveFrameEnabled: true, effectiveConnected: true });
     assert.deepEqual(plain([framed.instances[0].kind, framed.edges.top.reservation, framed.edges.top.frameReservation]), ["frame", 64, 64]);
 });
+
+test("popup island companion leaves Standard and Frame bars untouched and yields to edge Island bars", () => {
+    const popup = bar("popup", 0, { popup: true });
+    for (const options of [{}, { effectiveFrameEnabled: true }, { effectiveFrameEnabled: true, effectiveConnected: true }]) {
+        const baseline = resolve([bar("top")], options);
+        const withPopup = resolve([bar("top"), popup], options);
+        const instance = withPopup.instances.find(inst => inst.barId === "popup");
+        assert.deepEqual(plain({ ...instance, paintedBounds: undefined, margins: undefined }), {
+            key: JSON.stringify(["DP-1", "popup"]),
+            screenName: "DP-1",
+            barId: "popup",
+            configOrder: 1,
+            edge: "",
+            kind: "island",
+            free: false,
+            dot: false,
+            popup: true,
+            hostsIsland: true,
+            satelliteEdge: "",
+            row: 0,
+            rowThickness: 0,
+            rowOffset: 0,
+            reservation: 0,
+            manualPlacement: false,
+            exclusiveZone: -1,
+            exclusionSize: 0
+        });
+        assert.equal(resolver.hostsBarWindow(instance), false);
+        assert.equal(withPopup.edges.top.island, null);
+        assert.equal(withPopup.edges.top.islandThickness, 0);
+        assert.equal(withPopup.edges.top.occupancy, baseline.edges.top.occupancy);
+        assert.equal(withPopup.edges.top.reservation, baseline.edges.top.reservation);
+        assert.equal(withPopup.manualPlacement, false);
+    }
+    const yielded = resolve([bar("island", 0, { island: true }), popup]);
+    assert.equal(yielded.instances.some(inst => inst.barId === "popup"), false);
+    assert.deepEqual(plain(yielded.islands.map(input => input.config.id)), ["island"]);
+    const yieldedToWidget = resolve([bar("main", 0, { centerWidgets: ["island"] }), popup]);
+    assert.equal(yieldedToWidget.instances.some(inst => inst.barId === "popup"), false);
+    const activeWhenEdgeHidden = resolve([bar("island", 0, { island: true, visible: false }), popup]);
+    assert.equal(activeWhenEdgeHidden.instances.some(inst => inst.barId === "popup"), true);
+});
+
+test("auto-hide bars hosting the island widget delegate to one popup host without waking the bar", () => {
+    const autoBar = bar("main", 0, { autoHide: true, centerWidgets: ["island"] });
+    const popup = bar("popup", 0, { popup: true });
+
+    for (const options of [{}, { effectiveFrameEnabled: true, effectiveConnected: true }]) {
+        const delegated = resolve([autoBar], options);
+        const edgeInst = delegated.instances.find(inst => inst.barId === "main" && !inst.delegatedPopup);
+        const popupInst = delegated.instances.find(inst => inst.barId === "main" && inst.delegatedPopup);
+        assert.equal(edgeInst.hostsIsland, false);
+        assert.equal(edgeInst.kind, options.effectiveConnected ? "frame" : "bar");
+        assert.equal(popupInst.key, JSON.stringify(["DP-1", "main", "popup"]));
+        assert.equal(popupInst.popup, true);
+        assert.equal(popupInst.delegatedPopup, true);
+        assert.equal(popupInst.hostsIsland, true);
+        assert.deepEqual(plain(delegated.islands.map(input => input.config.id)), ["main"]);
+        assert.equal(delegated.instances.filter(inst => inst.popup).length, 1);
+
+        const withCompanion = resolve([autoBar, popup], options);
+        assert.equal(withCompanion.instances.find(inst => inst.barId === "main" && !inst.delegatedPopup).hostsIsland, false);
+        assert.equal(withCompanion.instances.some(inst => inst.delegatedPopup), false);
+        assert.equal(withCompanion.instances.filter(inst => inst.popup).length, 1);
+        assert.equal(withCompanion.instances.find(inst => inst.popup).barId, "popup");
+    }
+
+    for (const options of [{}, { effectiveFrameEnabled: true, effectiveConnected: true }]) {
+        const visible = resolve([bar("main", 0, { centerWidgets: ["island"] }), popup], options);
+        assert.equal(visible.instances.find(inst => inst.barId === "main").hostsIsland, true);
+        assert.equal(visible.instances.some(inst => inst.popup), false);
+
+        const hiddenHost = resolve([bar("main", 0, { visible: false, centerWidgets: ["island"] }), popup], options);
+        assert.equal(hiddenHost.instances.find(inst => inst.barId === "main").hostsIsland, false);
+        assert.equal(hiddenHost.instances.find(inst => inst.barId === "popup").hostsIsland, true);
+        assert.equal(hiddenHost.instances.filter(inst => inst.hostsIsland).length, 1);
+    }
+});
+
+test("popupEdgeClearance clears visible same-edge bars and frame borders while ignoring hidden or auto-hide bars", () => {
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top")]), "top", 12), 44);
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top", 0, { gothCornersEnabled: true })]), "top", 12), 44);
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top")]), "bottom", 12), 0);
+
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top")], { notchHeight: 63.5 }), "top", 12), 64);
+
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top", 0, { autoHide: true })]), "top", 12), 0);
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top", 0, { visible: false })]), "top", 12), 0);
+
+    const frameAutoHide = resolve([bar("top", 0, { autoHide: true })], { effectiveFrameEnabled: true, effectiveConnected: true });
+    assert.equal(resolver.popupEdgeClearance(frameAutoHide, "top", 12), 12);
+    assert.equal(resolver.popupEdgeClearance(frameAutoHide, "bottom", 12), 12);
+
+    const frameVisible = resolve([bar("top", 0, { autoHide: false })], { effectiveFrameEnabled: true, effectiveConnected: true });
+    assert.equal(resolver.popupEdgeClearance(frameVisible, "top", 12), 48);
+    assert.equal(resolver.popupEdgeClearance(frameVisible, "bottom", 12), 12);
+
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top1"), bar("top2")]), "top", 12), 88);
+    assert.equal(resolver.popupEdgeClearance(resolve([bar("top", 0, { bottomGap: -6 })]), "top", 12), 44);
+});

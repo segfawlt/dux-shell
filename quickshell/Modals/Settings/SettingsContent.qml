@@ -864,6 +864,7 @@ FocusScope {
             "window_rules": "WindowRulesTab.qml",
             "dankbar_settings": "DBarTab.qml",
             "dankbar_appearance": "DBarAppearanceTab.qml",
+            "dankbar_popup": "DPopupIslandTab.qml",
             "dankbar_dot": "DDotTab.qml",
             "bar_widget": "BarWidgetTab.qml",
             "network_connections": "NetworkConnectionsTab.qml",

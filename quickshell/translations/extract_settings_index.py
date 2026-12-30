@@ -119,6 +119,7 @@ TAB_INDEX_MAP = {
     "DockAdvancedTab.qml": 59,
     "DBarAppearanceTab.qml": 6,
     "DDotTab.qml": 65,
+    "DPopupIslandTab.qml": 97,
     "NetworkStatusTab.qml": 7,
     "NetworkEthernetTab.qml": 39,
     "NetworkWifiTab.qml": 40,
@@ -704,6 +705,8 @@ def find_settings_components(content, filename, wrappers, tab_meta, hub_meta):
                 condition_key = "animationsPopupsCapable"
             if filename == "DDotTab.qml" and not condition_key and setting_key != "dotEnabled":
                 condition_key = "dotEnabled"
+            if filename == "DPopupIslandTab.qml" and not condition_key and setting_key != "popupIslandEnabled":
+                condition_key = "popupIslandEnabled"
             if component == "SettingsCard":
                 card_conditions.append((match.start(), block_end, condition_key if visible_raw else None))
             elif not own_condition:

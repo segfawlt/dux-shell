@@ -18,7 +18,7 @@ Loader {
     property bool interactive: false
     property bool available: true
     readonly property bool hovered: item?.hovered ?? false
-    readonly property real glyphSize: Math.min(Theme.iconSize, width)
+    property real glyphSize: Math.min(Theme.iconSize, width)
 
     signal clicked
 

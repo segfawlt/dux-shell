@@ -42,6 +42,12 @@ Item {
             return screens;
         return screens.filter(screen => !SettingsData.dankIslandHandlesSystemOsd(screen));
     }
+    readonly property var legacyVolumeOsdScreens: {
+        const screens = SettingsData.getFilteredScreens("osd");
+        if (!SettingsData.dankIslandEnabled)
+            return screens;
+        return screens.filter(screen => !SettingsData.dankIslandHandlesVolumeOsd(screen));
+    }
 
     Variants {
         model: ShellLayout.realScreens
@@ -1378,13 +1384,13 @@ Item {
                 }
 
                 Variants {
-                    model: SettingsData.osdVolumeEnabled ? root.legacySystemLevelOsdScreens : []
+                    model: SettingsData.osdVolumeEnabled ? root.legacyVolumeOsdScreens : []
 
                     delegate: VolumeOSD {}
                 }
 
                 Variants {
-                    model: SettingsData.osdMediaVolumeEnabled ? root.legacySystemLevelOsdScreens : []
+                    model: SettingsData.osdMediaVolumeEnabled ? root.legacyVolumeOsdScreens : []
 
                     delegate: MediaVolumeOSD {}
                 }

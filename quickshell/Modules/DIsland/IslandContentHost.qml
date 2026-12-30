@@ -4,6 +4,7 @@ import QtQuick
 import qs.Common
 import qs.Modules.DIsland.Activities
 import "../../Common/FluidGeometry.js" as FluidGeometry
+import "../../Common/IslandGoodies.js" as Goodies
 
 Item {
     id: root
@@ -62,6 +63,11 @@ Item {
     required property Component powerMenuExpandedComponent
     required property Component profilesCompactComponent
     required property Component profilesExpandedComponent
+    required property Component pocketComponent
+
+    readonly property string pocketKind: root.controller.pocketKind
+    readonly property string surfaceKey: root.pocketKind !== "" ? "pocket:" + root.pocketKind : root.activityId
+    readonly property var crossfade: Goodies.asymmetricCrossfade(root.activityFade)
 
     readonly property real compactFade: root.fadeCompact(root.morphProgress)
     readonly property real expandedFade: root.fadeExpanded(root.morphProgress)
@@ -69,6 +75,12 @@ Item {
     readonly property real outgoingExpandedFade: root.fadeExpanded(root.outgoingMorph)
     readonly property bool mediaSurfaceActive: root.surfaceActive("media")
     readonly property bool systemSurfaceActive: root.controller.systemActivities.some(id => root.surfaceActive(id))
+    readonly property bool outgoingWasPocket: root.outgoingSurfaceKey.startsWith("pocket:")
+    readonly property bool pocketToPocket: root.expanded && root.pocketKind !== "" && root.outgoingWasPocket && root.outgoingPocketKind !== root.pocketKind
+    readonly property bool showOutgoingPocket: root.pocketToPocket && root.activityFade < 0.35
+    readonly property string displayedPocketKind: root.showOutgoingPocket ? root.outgoingPocketKind : root.latchedPocketKind
+    readonly property string displayedPocketDiveSection: root.showOutgoingPocket ? root.outgoingPocketDiveSection : root.latchedPocketDiveSection
+    readonly property var displayedPocketEntry: root.showOutgoingPocket ? root.outgoingPocketEntry : root.latchedPocketEntry
     // Pinned to the compact target's slot like the faces, so the slots hold still while the island morphs.
     readonly property var stableTarget: root.freeMode ? root.controller.compactTarget : root.resolveTarget(root.controller.compactTarget)
     readonly property real stableLeadPad: root.stableTarget.leadPad ?? 0
@@ -85,20 +97,27 @@ Item {
         x: controller.isVertical ? (parent.width - width) / 2 : root.stableStart + start
         y: controller.isVertical ? root.stableStart + start : root.stableInset + (parent.height - root.stableInset - height) / 2
         opacity: root.compactFade
-        visible: occupied && opacity > 0.001
-        enabled: opacity >= 0.5
+        visible: !root.controller.detachedPodsEnabled && occupied && opacity > 0.001
+        enabled: !root.controller.detachedPodsEnabled && opacity >= 0.5
     }
 
-    StableSlots {
-        position: "left"
-    }
-    StableSlots {
-        position: "center"
-        start: root.controller.stableSlotLengths.left
-    }
-    StableSlots {
-        position: "right"
-        start: root.stableSpan - root.controller.stableSlotLengths.right
+    Loader {
+        anchors.fill: parent
+        active: !root.controller.detachedPodsEnabled
+        sourceComponent: Item {
+            anchors.fill: parent
+            StableSlots {
+                position: "left"
+            }
+            StableSlots {
+                position: "center"
+                start: root.controller.stableSlotLengths.left
+            }
+            StableSlots {
+                position: "right"
+                start: root.stableSpan - root.controller.stableSlotLengths.right
+            }
+        }
     }
 
     function systemOpacity(opacityFor) {
@@ -109,18 +128,30 @@ Item {
 
     property string renderedActivity: "home"
     property string outgoingActivity: ""
+    property string renderedSurfaceKey: "home"
+    property string outgoingSurfaceKey: ""
+    property string latchedPocketKind: ""
+    property string latchedPocketDiveSection: ""
+    property var latchedPocketEntry: null
+    property var latchedPocketTarget: null
+    property string outgoingPocketKind: ""
+    property string outgoingPocketDiveSection: ""
+    property var outgoingPocketEntry: null
     property real activityFade: 1
     property real outgoingMorph: 0
     property bool homeExpandedTouched: false
 
-    Keys.onEscapePressed: root.controller.requestCollapse()
+    Keys.onEscapePressed: {
+        if (!root.controller.dragPassthrough)
+            root.controller.requestCollapse();
+    }
 
     function fadeCompact(morph) {
         return FluidGeometry.compactOpacity(morph);
     }
 
     function fadeExpanded(morph) {
-        return FluidGeometry.expandedOpacity(morph);
+        return FluidGeometry.expandedOpacity(morph, !root.expanded);
     }
 
     function surfaceActive(activity) {
@@ -128,18 +159,43 @@ Item {
     }
 
     function compactOpacity(activity) {
-        const incoming = root.renderedActivity === activity ? root.activityFade * root.compactFade : 0;
-        const outgoing = root.outgoingActivity === activity ? (1 - root.activityFade) * root.outgoingCompactFade : 0;
+        if (!root.expanded && root.renderedActivity === activity)
+            return root.compactFade;
+        const incoming = root.renderedActivity === activity ? root.crossfade.inOpacity * root.compactFade : 0;
+        const outgoing = root.outgoingActivity === activity ? root.crossfade.outOpacity * root.outgoingCompactFade : 0;
         return Math.max(incoming, outgoing);
     }
 
     function expandedOpacity(activity) {
-        const incoming = (root.expanded || root.outgoingActivity === "") && root.renderedActivity === activity ? root.activityFade * root.expandedFade : 0;
-        const outgoing = root.outgoingActivity === activity ? (1 - root.activityFade) * root.outgoingExpandedFade : 0;
+        if (!root.expanded) {
+            if (root.renderedSurfaceKey === activity && root.outgoingSurfaceKey === "")
+                return root.expandedFade;
+            if (root.outgoingSurfaceKey === activity && root.outgoingExpandedFade > 0)
+                return root.expandedFade;
+            return 0;
+        }
+        const incoming = root.renderedSurfaceKey === activity ? root.crossfade.inOpacity * root.expandedFade : 0;
+        const outgoing = root.outgoingSurfaceKey === activity ? root.crossfade.outOpacity * root.outgoingExpandedFade : 0;
         return Math.max(incoming, outgoing);
     }
 
+    readonly property real pocketFaceOpacity: {
+        if (!root.expanded) {
+            if (root.latchedPocketKind !== "" && (root.outgoingWasPocket || root.renderedSurfaceKey.startsWith("pocket:")))
+                return root.expandedFade;
+            return 0;
+        }
+        if (root.pocketToPocket)
+            return (root.activityFade < 0.35 ? root.crossfade.outOpacity : Math.max(0, Math.min(1, (root.activityFade - 0.35) / 0.65))) * root.expandedFade;
+        if (root.pocketKind !== "")
+            return (root.outgoingSurfaceKey !== "" ? root.crossfade.inOpacity : 1) * root.expandedFade;
+        if (root.outgoingWasPocket)
+            return root.crossfade.outOpacity * root.outgoingExpandedFade;
+        return 0;
+    }
+
     readonly property var focusableFaces: ({
+            "pocket": pocketFaceLoader,
             "live": liveExpandedLoader,
             "home": homeExpandedLoader,
             "media": mediaExpandedLoader,
@@ -158,52 +214,121 @@ Item {
     function requestActivityFocus() {
         if (!root.controller.keyboardDismissRequested)
             return;
-        const face = root.focusableFaces[root.activityId];
+        const face = root.pocketKind !== "" ? pocketFaceLoader : root.focusableFaces[root.activityId];
         if (!face?.enabled || !face.item || face.item.activeFocus)
             return;
         face.item.focusFace?.();
     }
 
+    function latchPocketState() {
+        if (root.pocketKind === "")
+            return;
+        root.latchedPocketKind = root.pocketKind;
+        root.latchedPocketDiveSection = root.controller.pocketDiveSection;
+        root.latchedPocketEntry = root.controller.pocketEntry;
+        root.latchedPocketTarget = root.controller.pocketTargetFor(root.pocketKind);
+    }
+
+    readonly property var currentPocketEntry: root.pocketKind === "live" ? root.controller.pocketEntry : null
+    onCurrentPocketEntryChanged: {
+        if (root.pocketKind === "live" && root.controller.pocketEntry)
+            root.latchedPocketEntry = root.controller.pocketEntry;
+    }
+    readonly property var currentPocketTarget: root.pocketKind !== "" ? root.controller.pocketTargetFor(root.pocketKind) : null
+    onCurrentPocketTargetChanged: {
+        if (root.pocketKind !== "" && root.currentPocketTarget)
+            root.latchedPocketTarget = root.currentPocketTarget;
+    }
+    readonly property string currentPocketDiveSection: root.controller.pocketDiveSection
+    onCurrentPocketDiveSectionChanged: {
+        if (root.pocketKind !== "")
+            root.latchedPocketDiveSection = root.currentPocketDiveSection;
+    }
+
     function latchHomeExpanded() {
-        if (!homeExpandedTouched && expanded && activityId === "home")
+        if (!homeExpandedTouched && expanded && activityId === "home" && pocketKind === "")
             homeExpandedTouched = true;
     }
 
     onPointerInsideChanged: {
-        if (root.pointerInside)
+        if (root.pointerInside && root.pocketKind === "")
             root.homeExpandedTouched = true;
     }
 
-    onExpandedChanged: latchHomeExpanded()
-
-    onActivityIdChanged: {
+    onExpandedChanged: {
         latchHomeExpanded();
-        if (activityId === renderedActivity)
+        if (root.expanded)
             return;
+        if (activityTransition.running && !root.renderedSurfaceKey.startsWith("pocket:") && root.outgoingWasPocket) {
+            activityTransition.stop();
+            root.activityFade = 1;
+            root.outgoingSurfaceKey = "";
+            root.outgoingPocketKind = "";
+            root.outgoingPocketDiveSection = "";
+            root.outgoingPocketEntry = null;
+            root.latchedPocketKind = "";
+            root.latchedPocketDiveSection = "";
+            root.latchedPocketEntry = null;
+            root.latchedPocketTarget = null;
+        }
+        if (root.expandedFade <= 0.001) {
+            root.outgoingSurfaceKey = "";
+            root.outgoingPocketKind = "";
+            root.outgoingPocketDiveSection = "";
+            root.outgoingPocketEntry = null;
+        }
+    }
+
+    onSurfaceKeyChanged: {
+        latchHomeExpanded();
+        if (surfaceKey === renderedSurfaceKey) {
+            latchPocketState();
+            return;
+        }
+        const prevPocketKind = renderedSurfaceKey.startsWith("pocket:") ? renderedSurfaceKey.slice(7) : "";
+        outgoingPocketKind = prevPocketKind;
+        outgoingPocketDiveSection = prevPocketKind !== "" ? root.latchedPocketDiveSection : "";
+        outgoingPocketEntry = prevPocketKind !== "" ? root.latchedPocketEntry : null;
+        latchPocketState();
         outgoingMorph = morphProgress;
         outgoingActivity = renderedActivity;
+        outgoingSurfaceKey = renderedSurfaceKey;
         renderedActivity = activityId;
+        renderedSurfaceKey = surfaceKey;
         activityFade = 0;
-        activityTransition.restart();
+        if (root.expanded) {
+            activityTransition.restart();
+        } else {
+            activityTransition.stop();
+            activityFade = 1;
+        }
     }
 
     SequentialAnimation {
         id: activityTransition
 
-        PauseAnimation {
-            duration: Math.round(root.springTimeConstantMs)
-        }
-
         NumberAnimation {
             target: root
             property: "activityFade"
             to: 1
-            duration: Math.round(root.springTimeConstantMs * 3)
+            duration: Math.round(root.springTimeConstantMs * 3.2)
             easing.type: Easing.OutCubic
         }
 
         ScriptAction {
-            script: root.outgoingActivity = ""
+            script: {
+                root.outgoingActivity = "";
+                root.outgoingSurfaceKey = "";
+                root.outgoingPocketKind = "";
+                root.outgoingPocketDiveSection = "";
+                root.outgoingPocketEntry = null;
+                if (root.pocketKind === "") {
+                    root.latchedPocketKind = "";
+                    root.latchedPocketDiveSection = "";
+                    root.latchedPocketEntry = null;
+                    root.latchedPocketTarget = null;
+                }
+            }
         }
     }
 
@@ -229,8 +354,8 @@ Item {
         // A free face only centres in the island, so it skips the anchor-resolved slot every drag event would rebuild.
         readonly property var target: root.freeMode ? root.controller.compactTargetFor(activity) : root.resolveTarget(root.controller.compactTargetFor(activity))
         readonly property bool isVertical: root.controller.isVertical
-        readonly property real slotsLength: root.controller.usesDotFace(activity) ? 0 : root.controller.stableSlotsLength
-        readonly property real leadingLength: (root.controller.usesDotFace(activity) ? 0 : root.controller.stableLeadingLength) + (target.leadPad ?? 0)
+        readonly property real slotsLength: root.controller.usesDotFace(activity) || root.controller.detachedPodsEnabled ? 0 : root.controller.stableSlotsLength
+        readonly property real leadingLength: (root.controller.usesDotFace(activity) || root.controller.detachedPodsEnabled ? 0 : root.controller.stableLeadingLength) + (target.leadPad ?? 0)
         readonly property real padding: (target.leadPad ?? 0) + (target.trailPad ?? 0)
         readonly property real alongPos: !active || root.freeMode ? 0 : root.snap(root.slotAlong(target) + leadingLength) - root.snap(isVertical ? root.islandY : root.islandX)
         readonly property real faceInset: target.faceInset ?? 0
@@ -278,6 +403,54 @@ Item {
         onLoaded: root.controller.markVisualsReady(activity)
     }
 
+    onExpandedFadeChanged: {
+        if (!root.expanded && root.expandedFade <= 0.001 && !activityTransition.running) {
+            root.outgoingActivity = "";
+            root.outgoingSurfaceKey = "";
+            root.outgoingPocketKind = "";
+            root.outgoingPocketDiveSection = "";
+            root.outgoingPocketEntry = null;
+            if (root.pocketKind === "") {
+                root.latchedPocketKind = "";
+                root.latchedPocketDiveSection = "";
+                root.latchedPocketEntry = null;
+                root.latchedPocketTarget = null;
+            }
+        }
+    }
+
+    Loader {
+        id: pocketFaceLoader
+
+        readonly property var target: (root.pocketKind !== "" ? root.controller.pocketTargetFor(root.pocketKind) : root.latchedPocketTarget) ?? root.controller.expandedTarget
+        readonly property bool placed: active && visible
+        readonly property var slot: placed ? root.resolveTarget(target) : target
+        readonly property bool isVertical: root.controller.isVertical
+        readonly property real faceInset: target.faceInset ?? 0
+        readonly property real inset: (root.controller.farEdge ? 0 : root.expandedInset) + faceInset
+        readonly property real alongPos: !placed ? 0 : root.snap(root.slotAlong(slot)) - root.snap(isVertical ? root.islandY : root.islandX)
+        readonly property real crossPos: !placed ? 0 : root.snap(root.slotCross(slot) + inset) - root.snap(isVertical ? root.islandX : root.islandY)
+
+        x: isVertical ? crossPos : alongPos
+        y: isVertical ? alongPos : crossPos
+        width: target.width
+        height: target.height - faceInset
+        asynchronous: false
+        active: root.latchedPocketKind !== "" && (root.pocketKind !== "" || root.pocketFaceOpacity > 0.001)
+        opacity: active ? root.pocketFaceOpacity : 0
+        visible: opacity > 0.001
+        enabled: root.expanded && root.pocketKind !== "" && opacity >= 0.5
+        sourceComponent: root.pocketComponent
+        onEnabledChanged: {
+            if (enabled && root.pocketKind !== "")
+                root.requestActivityFocus();
+        }
+        onItemChanged: {
+            if (item && root.pocketKind !== "")
+                root.requestActivityFocus();
+        }
+    }
+
     CompactFace {
         active: root.surfaceActive("live")
         activity: "live"
@@ -288,12 +461,12 @@ Item {
         id: liveExpandedLoader
 
         activity: "live"
-        active: root.surfaceActive("live") && (root.expanded || root.expandedFade > 0)
+        active: root.surfaceActive("live") && ((root.expanded && root.pocketKind === "") || (!root.expanded && !root.outgoingWasPocket && root.expandedFade > 0))
         sourceComponent: root.liveExpandedComponent
     }
 
     CompactFace {
-        active: true
+        active: !root.controller.popupMode
         activity: "home"
         face: root.homeCompactComponent
     }
@@ -308,7 +481,7 @@ Item {
     }
 
     CompactFace {
-        active: root.mediaSurfaceActive
+        active: !root.controller.popupMode && root.mediaSurfaceActive
         activity: "media"
         face: root.mediaCompactComponent
     }
@@ -317,7 +490,7 @@ Item {
         id: mediaExpandedLoader
 
         activity: "media"
-        active: root.mediaSurfaceActive && (root.expanded || (root.expandedFade > 0 && (root.outgoingActivity === "media" || root.outgoingActivity === "")))
+        active: root.mediaSurfaceActive && ((root.expanded && root.pocketKind === "") || (!root.expanded && !root.outgoingWasPocket && root.expandedFade > 0 && (root.outgoingActivity === "media" || root.outgoingActivity === "")))
         asynchronous: false
         sourceComponent: root.mediaExpandedComponent
     }
@@ -458,14 +631,14 @@ Item {
 
     CompactFace {
         active: root.systemSurfaceActive
-        // Media playback sizes to its track; every other kind shares the fixed level pill.
-        activity: (root.controller.isSystemActivity(root.renderedActivity) ? root.renderedActivity : root.outgoingActivity) === "mediaplayback" ? "mediaplayback" : "volume"
+        // Pass the active system id so level, state, and media-playback HUDs each size to their own target.
+        activity: root.controller.isSystemActivity(root.renderedActivity) ? root.renderedActivity : (root.controller.isSystemActivity(root.outgoingActivity) ? root.outgoingActivity : "volume")
         face: root.systemCompactComponent
     }
 
     ExpandedFace {
         activity: "volume"
-        active: root.systemSurfaceActive && (root.expanded || root.expandedFade > 0)
+        active: root.systemSurfaceActive && ((root.expanded && root.pocketKind === "") || (!root.expanded && !root.outgoingWasPocket && root.expandedFade > 0))
         asynchronous: false
         sourceComponent: root.systemExpandedComponent
     }
@@ -478,7 +651,7 @@ Item {
 
     ExpandedFace {
         activity: "notification"
-        active: root.surfaceActive("notification") && (root.expanded || root.expandedFade > 0)
+        active: root.surfaceActive("notification") && ((root.expanded && root.pocketKind === "") || (!root.expanded && !root.outgoingWasPocket && root.expandedFade > 0))
         asynchronous: false
         sourceComponent: root.notificationExpandedComponent
     }

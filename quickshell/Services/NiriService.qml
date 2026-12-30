@@ -834,8 +834,11 @@ Singleton {
             Quickshell.execDetached({
                 "command": command
             });
+            IslandBuiltinService.suppressNiriScreenshot(data.path);
             pendingScreenshotPath = "";
+            return;
         }
+        IslandBuiltinService.claimNiriScreenshot(data.path);
     }
 
     // Background screen readers that niri lists as casts but that share nothing.

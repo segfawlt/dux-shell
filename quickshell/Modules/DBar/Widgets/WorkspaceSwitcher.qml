@@ -424,13 +424,31 @@ BasePill {
     property bool suppressShiftAnimation: false
     readonly property int outerHoveredIndex: root.outerHovered ? root.findClosestWorkspaceIndex(root.outerHoverX, root.outerHoverY) : -1
 
+    property bool _alive: true
+
+    DeferredAction {
+        id: settleAction
+        onTriggered: root.settleChanges()
+    }
+
+    Component.onDestruction: {
+        root._alive = false;
+        settleAction.cancel();
+        resetShiftAction.cancel();
+    }
+
+    DeferredAction {
+        id: resetShiftAction
+        onTriggered: root.suppressShiftAnimation = false
+    }
+
     onWorkspaceListChanged: {
         if (dragSourceIndex >= 0) {
             dragSourceIndex = -1;
             dragTargetIndex = -1;
             suppressShiftAnimation = false;
         }
-        Qt.callLater(root.settleChanges);
+        settleAction.schedule();
         if (!motionAllowed()) {
             displayTimer.stop();
             updateDisplay();
@@ -514,7 +532,7 @@ BasePill {
     function dropLeaving(entry) {
         showDisplay(displayList.filter(other => other !== entry));
         leaving = leaving.filter(other => other !== entry);
-        Qt.callLater(root.settleChanges);
+        settleAction.schedule();
     }
 
     // A pill coming or going holds only the share of its gap it has grown, so adding or dropping it moves nothing.
@@ -576,6 +594,8 @@ BasePill {
     Component.onCompleted: displayList = workspaceList
 
     function settleChanges() {
+        if (!root._alive)
+            return;
         const count = workspaceRepeater.count;
         settledShape = listShape();
         settledCount = count;
@@ -1119,7 +1139,7 @@ BasePill {
                             if (sourceWs && targetWs && sourceWs.id !== undefined && targetWs.idx !== undefined) {
                                 root.suppressShiftAnimation = true;
                                 CompositorService.moveWorkspace(sourceWs, targetWs);
-                                Qt.callLater(() => root.suppressShiftAnimation = false);
+                                resetShiftAction.schedule();
                             }
                         }
 

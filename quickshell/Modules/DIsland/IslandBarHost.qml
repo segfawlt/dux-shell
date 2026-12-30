@@ -10,6 +10,7 @@ import qs.Services
 import qs.Widgets
 import "../../Common/LayoutResolver.js" as Resolver
 import "../../Common/PopoutBounds.js" as PopoutBounds
+import "../../Common/IslandGoodies.js" as Goodies
 
 Item {
     id: root
@@ -33,6 +34,7 @@ Item {
     property real bandAlongEnd: root.isVertical ? root.height : root.width
     // The frame window never resizes for the sheet, whatever chrome the body wears.
     property bool frameHosted: false
+    property bool popupHost: false
     property color bandColor: Theme.hostSurface
     property Item anchorItem: null
     property Item slotItem: null
@@ -49,14 +51,18 @@ Item {
     readonly property alias islandController: controller
     readonly property alias surface: surface
     readonly property int launcherResultCount: launcherController.flatModel?.length ?? 0
-    readonly property var inputMaskItem: surface.inputMaskItem
-    readonly property var fittsStripItem: root.embedded ? null : surface.fittsStripItem
+    readonly property var inputMaskItem: root.popupMode && !controller.popupShowing ? null : surface.inputMaskItem
+    readonly property var fittsStripItem: root.embedded || (root.popupMode && !controller.popupShowing) ? null : surface.fittsStripItem
     readonly property bool motionRunning: surface.motionRunning
     readonly property rect motionStartBounds: surface.motionStartBounds
     readonly property real targetAlongPos: surface.targetAlongPos
     readonly property real currentAlongPos: surface.currentAlongPos
     readonly property real currentVisualAlong: surface.currentVisualAlong
     readonly property real targetVisualAlong: surface.targetVisualAlong
+    readonly property real clusterAlongPos: surface.clusterVisualStart
+    readonly property real clusterVisualAlong: surface.clusterVisualSpan
+    readonly property real clusterTargetAlongPos: surface.clusterTargetStart
+    readonly property real clusterTargetVisualAlong: surface.clusterTargetSpan
     readonly property real currentVisualX: surface.currentVisualX
     readonly property real currentVisualY: surface.currentVisualY
     readonly property real currentVisualWidth: surface.currentVisualWidth
@@ -81,11 +87,21 @@ Item {
             root.heldEditSurfaceHeight = root.editSurfaceHeight;
             return;
         }
-        Qt.callLater(root.releaseEditSurface);
+        releaseEditSurfaceAction.schedule();
     }
     onEditRoomWaitingChanged: {
         if (root.editRoomWaiting && !root.surfaceResizes)
             controller.editRoomGranted = true;
+    }
+
+    DeferredAction {
+        id: releaseEditSurfaceAction
+        onTriggered: root.releaseEditSurface()
+    }
+
+    DeferredAction {
+        id: collapsePopoutAction
+        onTriggered: root.collapseForOpenedPopout()
     }
 
     function releaseEditSurface() {
@@ -110,9 +126,6 @@ Item {
         if (root.expanded) {
             root.sheetOut = true;
             root.closeSameEdgeSurfaces();
-        } else if (!root.motionRunning && surface.surfaceMotion.matchesTarget(surface.resolveTarget(controller.compactTarget))) {
-            // Already compact, so no step will come to clear the latch.
-            root.sheetOut = false;
         }
         root.publishSurface();
     }
@@ -127,17 +140,29 @@ Item {
     }
 
     readonly property var screenNotch: root.embedded || !SettingsData.islandMeetsNotch(root.barConfig) ? null : DMSService.notchCutout(root.screen, CompositorService.getScreenScale(root.screen))
-    readonly property var islandMetrics: Resolver.islandMetrics(SettingsData.islandSettings(root.barConfig), SettingsData.islandDefaultsFor(root.barConfig), root.screenNotch?.height ?? 0)
     readonly property bool freeMode: SettingsData.islandFreePlacement(root.barConfig)
     readonly property bool dotMode: SettingsData.isDotBarConfig(root.barConfig)
+    readonly property bool popupMode: root.popupHost || SettingsData.isPopupIslandConfig(root.barConfig)
+    readonly property int popupEdgeClearance: root.popupMode ? ShellLayout.popupEdgeClearance(root.screen, root.edge) : 0
+    readonly property bool popupBelowFloatingBar: root.popupEdgeClearance > 0 && !(ShellLayout.forScreen(root.screen)?.frameStyled ?? false)
+    readonly property real effectiveNotchHeight: root.popupBelowFloatingBar ? 0 : Math.max(0, (root.screenNotch?.height ?? 0) - (root.edge === "top" ? root.popupEdgeClearance : 0))
+    readonly property var effectiveIslandSettings: {
+        const base = SettingsData.islandSettings(root.barConfig);
+        return root.popupBelowFloatingBar && base?.islandNotch ? Object.assign({}, base, {
+            "islandNotch": false
+        }) : base;
+    }
+    readonly property var islandMetrics: Resolver.islandMetrics(root.effectiveIslandSettings, SettingsData.islandDefaultsFor(root.barConfig), root.effectiveNotchHeight)
+    readonly property bool popupShowing: !root.popupMode || controller.popupShowing
+    readonly property bool popupDormant: root.popupMode && !controller.popupShowing && !surface.motionRunning
     readonly property real dotSize: Math.max(24, Math.min(160, root.setting("islandFreeSize")))
     readonly property real freeMargin: Math.max(0, Math.min(64, root.setting("islandFreeEdgeMargin")))
     readonly property var bandFit: BarMetrics.islandBandFit(root.bandThickness, root.islandMetrics.gap)
     readonly property int compactThickness: root.embedded ? root.bandFit.compact : root.dotMode ? Math.max(24, Math.min(72, root.dotSize)) : root.islandMetrics.compact
     readonly property string screenName: root.screen?.name ?? ""
     readonly property bool floating: root.setting("islandFloating")
-    readonly property bool notch: !root.embedded && !root.freeMode && !root.dotMode && (root.setting("islandNotch") && !root.islandMetrics.below || root.islandMetrics.wraps)
-    readonly property bool usesOverlayLayer: root.dotMode || CompositorService.framePeerSurfacesUseOverlayForScreen(root.screen) || LayerShell.envUsesOverlay("DMS_DANKISLAND_LAYER", root.setting("islandUseOverlayLayer"))
+    readonly property bool notch: !root.embedded && !root.freeMode && !root.dotMode && !root.popupBelowFloatingBar && (root.setting("islandNotch") && !root.islandMetrics.below || root.islandMetrics.wraps)
+    readonly property bool usesOverlayLayer: root.dotMode || root.popupMode || CompositorService.framePeerSurfacesUseOverlayForScreen(root.screen) || LayerShell.envUsesOverlay("DMS_DANKISLAND_LAYER", root.setting("islandUseOverlayLayer"))
     // A free island's position only picks the orientation; a dot is always a circle.
     readonly property bool isVertical: !root.dotMode && SettingsData.islandVertical(root.barConfig)
     readonly property string edge: root.freeMode ? (root.isVertical ? "left" : "top") : SettingsData.islandEdge(root.barConfig)
@@ -268,27 +293,41 @@ Item {
     }
 
     readonly property bool builtinActivitiesActive: activitySession.enabled
-    readonly property bool builtinRecordingWanted: root.builtinActivitiesActive && root.setting("islandRecordingWing") !== false
-    readonly property bool builtinUsbWanted: root.builtinActivitiesActive && root.setting("islandUsbPopup") !== false
+    readonly property var excludedSourcesList: Array.isArray(activitySession.excludedSources) ? activitySession.excludedSources : []
+    readonly property bool builtinRecordingWanted: root.builtinActivitiesActive && root.setting("islandRecordingWing") !== false && root.excludedSourcesList.indexOf("recording") < 0
+    readonly property string builtinUsbMode: {
+        if (!root.builtinActivitiesActive || root.excludedSourcesList.indexOf("drive") >= 0)
+            return "off";
+        if (root.setting("islandUsbPopup") === false)
+            return "off";
+        const mode = root.setting("islandUsbMode");
+        return mode === "notification" || mode === "off" ? mode : "tile";
+    }
+    readonly property bool builtinPrivacyWanted: root.builtinActivitiesActive && root.setting("islandPrivacyPod") !== false && root.excludedSourcesList.indexOf("privacy") < 0
+    readonly property bool builtinVpnWanted: root.builtinActivitiesActive && root.setting("islandVpnPod") === true && root.excludedSourcesList.indexOf("vpn") < 0
+    readonly property bool builtinScreenshotsWanted: root.builtinActivitiesActive && root.setting("islandScreenshots") !== false && root.excludedSourcesList.indexOf("screenshot") < 0
 
     function syncBuiltinFeatures() {
         if (!root.registeredKey)
             return;
         if (!root.builtinActivitiesActive)
-            IslandBuiltinService.clearHostFeatures(root.registeredKey);
+            IslandBuiltinService.clearHostFeatures(root.registeredKey, root);
         else
-            IslandBuiltinService.setHostFeatures(root.registeredKey, root.builtinRecordingWanted, root.builtinUsbWanted);
+            IslandBuiltinService.setHostFeatures(root.registeredKey, root.builtinRecordingWanted, root.builtinUsbMode, root.builtinPrivacyWanted, root.builtinVpnWanted, root.builtinScreenshotsWanted, root);
     }
 
     onBuiltinActivitiesActiveChanged: syncBuiltinFeatures()
     onBuiltinRecordingWantedChanged: syncBuiltinFeatures()
-    onBuiltinUsbWantedChanged: syncBuiltinFeatures()
+    onBuiltinUsbModeChanged: syncBuiltinFeatures()
+    onBuiltinPrivacyWantedChanged: syncBuiltinFeatures()
+    onBuiltinVpnWantedChanged: syncBuiltinFeatures()
+    onBuiltinScreenshotsWantedChanged: syncBuiltinFeatures()
 
     function syncRegistration() {
         if (root.registeredKey === root.registryKey)
             return;
         if (root.registeredKey) {
-            IslandBuiltinService.clearHostFeatures(root.registeredKey);
+            IslandBuiltinService.clearHostFeatures(root.registeredKey, root);
             IslandHostRegistry.unregister(root.registeredKey, root);
         }
         root.registeredKey = root.registryKey;
@@ -302,7 +341,9 @@ Item {
         syncBuiltinFeatures();
     }
     Component.onDestruction: {
-        IslandBuiltinService.clearHostFeatures(root.registeredKey);
+        releaseEditSurfaceAction.cancel();
+        collapsePopoutAction.cancel();
+        IslandBuiltinService.clearHostFeatures(root.registeredKey, root);
         IslandHostRegistry.unregister(root.registeredKey, root);
     }
 
@@ -363,7 +404,7 @@ Item {
         };
     }
 
-    // Held while expanded or still springing back; a settled compact body sits inside the band and needs no slot.
+    // Held while expanded or still springing back; a settled compact body sits inside the band.
     function publishSurface() {
         if (!root.connectedChrome || (!controller.expanded && !surface.motionRunning)) {
             lease.release();
@@ -399,6 +440,10 @@ Item {
                 root.releaseEditSurface();
             if (!root.connectedChrome)
                 return;
+            if (!controller.expanded && !surface.motionRunning) {
+                lease.release();
+                return;
+            }
             const body = root.surfaceBodyRect();
             lease.updateBody(body.x, body.y, body.width, body.height);
         }
@@ -420,7 +465,7 @@ Item {
         }
 
         function onPopoutOpening() {
-            Qt.callLater(root.collapseForOpenedPopout);
+            collapsePopoutAction.schedule();
         }
 
         function onScreenshotActiveChanged() {
@@ -458,12 +503,13 @@ Item {
         transientSurfaces: islandTransientSurfaces
         freeMode: root.freeMode
         dotMode: root.dotMode
+        popupMode: root.popupMode
         embedded: root.embedded
         notch: root.notch
-        hardwareNotch: root.islandMetrics.wraps ? {
+        hardwareNotch: root.islandMetrics.wraps && root.effectiveNotchHeight > 0 ? {
             "along": (root.screenNotch.start + root.screenNotch.end) / 2 - root.hostOriginX - surface.alongExtent / 2,
             "width": root.screenNotch.end - root.screenNotch.start,
-            "height": root.screenNotch.height
+            "height": root.effectiveNotchHeight
         } : null
         dotSize: root.dotSize * root.freeScale
         interactionMode: !root.freeMode && root.setting("islandInteractionMode") === "hybrid" ? "hybrid" : "click"
@@ -472,7 +518,15 @@ Item {
         outerGap: root.outerGap
         compactThickness: root.compactThickness
         cornerRadius: root.connectedChrome ? Theme.connectedSurfaceRadius : Theme.windowRadius
-        pillRadius: root.setting("islandPillShape") ? root.compactThickness / 2 : BarMetrics.pillRadius(root.compactThickness, root.barConfig?.widgetStyle ?? "pills")
+        pillRadius: root.setting("islandPillShape") ? root.compactThickness / 2 : BarMetrics.pillRadius(root.compactThickness, root.embedded ? (root.barConfig?.widgetStyle ?? "pills") : "pills")
+        detachedPodsEnabled: Goodies.canDetachPods({
+            slotStyle: root.setting("islandSlotStyle"),
+            dotMode: root.dotMode,
+            popupMode: root.popupMode,
+            embedded: root.embedded,
+            freeMode: root.freeMode,
+            notchWraps: controller.notchWraps
+        })
         homeCompactTight: root.setting("islandHomeCompactTight")
         homeStatusContent: SettingsData.islandHomeStatusContent(root.barConfig)
         homeClockDisplay: SettingsData.islandClockDisplay(root.barConfig)
@@ -493,8 +547,8 @@ Item {
         mediaAccent: root.setting("islandMediaAccent") === true
         dashTabs: root.setting("islandDashTabs")
         dashDefaultTab: root.setting("islandDashDefaultTab")
-        // Home and media share the dot face; see mediaFaceToggleAvailable.
-        mediaAutoSwitch: !root.dotMode && root.setting("islandMediaAutoSwitch")
+        // Home and media share the dot face; pop-up islands stay hidden at idle.
+        mediaAutoSwitch: !root.dotMode && !root.popupMode && root.setting("islandMediaAutoSwitch")
         liveIconAnimationMode: root.setting("islandActivityIconMotion")
         liveIconAnimationDuration: root.setting("islandActivityIconMotionDuration")
         liveIconAnimationIntensity: root.setting("islandActivityIconMotionIntensity")
@@ -505,6 +559,9 @@ Item {
         dashboardAvailableWidth: Math.max(0, (root.screen?.width ?? root.referenceScreenWidth) - (root.isVertical ? root.crossInsetStart + root.crossInsetEnd + root.outerGap + root.nearInset : root.alongInset) - Theme.spacingL * 2)
         dashboardAvailableHeight: Math.max(0, (root.screen?.height ?? root.referenceScreenHeight) - (root.isVertical ? root.alongInset : root.crossInsetStart + root.crossInsetEnd + root.outerGap + root.nearInset + controller.notchClearance) - Theme.spacingL * 2)
         notificationExpandAllowed: root.setting("islandNotificationExpand")
+        pocketAutoClose: root.setting("islandPocketAutoClose") !== false
+        pocketAutoCloseDelay: Math.max(1000, Math.min(30000, Number(root.setting("islandPocketAutoCloseDelay")) || 4000))
+        volumeReplaceStyle: root.setting("islandVolumeReplaceStyle") === "compact" ? "compact" : "detailed"
         unreadNotificationCount: root.setting("islandNotificationBadgeClearOnOpen") ? NotificationService.unreadCount : NotificationService.notifications.length
         hoverOpenDelay: Math.max(0, Math.min(root.maxHoverDelay, root.setting("islandHoverOpenDelay")))
         hoverCloseDelay: Math.max(0, Math.min(root.maxHoverDelay, root.setting("islandHoverCloseDelay")))
@@ -541,12 +598,12 @@ Item {
         mediaTrackPulseEnabled: root.setting("islandMediaTrackPulse") !== false
         mediaVolumeOsdStyle: {
             const v = root.setting("islandMediaVolumeOsd");
-            return v === "ring" || v === "replace" ? v : "bar";
+            return v === "ring" || v === "replace" || v === "popout" ? v : "bar";
         }
         activitiesEnabled: activitySession.enabled
         bluetoothPulseEnabled: root.setting("islandBluetoothPulse") !== false
         lowBatteryPulseEnabled: root.setting("islandLowBatteryPulse") !== false
-        privacyPulseEnabled: root.setting("islandPrivacyPulse") !== false
+        privacyPulseEnabled: root.setting("islandPrivacyPulse") !== false && !root.builtinPrivacyWanted
     }
 
     Ref {
@@ -583,7 +640,9 @@ Item {
         id: surface
 
         anchors.fill: parent
+        visible: !root.popupDormant
         controller: controller
+        barBody: root.barBody
         mediaModel: mediaSource
         systemModel: systemSource
         notificationModel: notificationSource
@@ -601,6 +660,7 @@ Item {
         bandAlongEnd: root.bandAlongEnd
         hostReady: root.hostReady
         freeMargin: root.freeMargin
+        popupClipFade: root.popupBelowFloatingBar
         compactFaceOverride: root.dotMode ? dotFaceComponent : null
         chrome: root.chrome
         notch: root.notch
@@ -615,6 +675,7 @@ Item {
         springMass: Math.max(root.springMassRange[0], Math.min(root.springMassRange[1], root.setting("islandSpringMass")))
         palette: root.setting("islandPalette")
         highContrast: !root.embedded && root.setting("islandHighContrast")
+        borderEnabled: root.setting("islandBorderEnabled") !== false
         transparency: controller.expanded && root.setting("islandExpandedOpacity") >= 0 ? root.setting("islandExpandedOpacity") : SettingsData.barTransparency(root.barConfig)
         surfaceBase: SettingsData.barSurfaceColor(root.barConfig)
         onScrollWheel: wheel => root.scrollWheel(wheel)

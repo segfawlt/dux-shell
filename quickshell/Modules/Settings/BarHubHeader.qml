@@ -14,6 +14,7 @@ Column {
     property string editingBarId: ""
     property string renameDraft: ""
     readonly property bool dotEnabled: SettingsData.dotBarConfig?.enabled ?? false
+    readonly property bool popupIslandEnabled: SettingsData.popupIslandBarConfig?.enabled ?? false
     readonly property var barPages: ["dankbar_settings", "dankbar_appearance", "dankbar_widgets"].map(id => SettingsTabs.page(id)).filter(page => page)
 
     BarSelectionState {
@@ -53,6 +54,7 @@ Column {
         });
         delete newBar.island;
         delete newBar.dot;
+        delete newBar.popup;
         SettingsData.stripIslandWidget(newBar);
         SettingsData.addBarConfig(newBar);
         bar.select(newId);
@@ -108,7 +110,7 @@ Column {
 
             Repeater {
                 model: ScriptModel {
-                    values: SettingsData.barConfigs.filter(config => !SettingsData.isDotBarConfig(config))
+                    values: SettingsData.barConfigs.filter(config => !SettingsData.isCompanionIslandConfig(config))
                     objectProp: "id"
                 }
 
@@ -134,7 +136,7 @@ Column {
                 iconName: "keyboard_command_key"
                 title: I18n.tr("Keyboard shortcuts")
                 hint: I18n.tr("With no bar, Dot or dock launcher on, shortcuts are the only way back to settings", "bars card hint shown when every bar, the Dot and every dock launcher button are off")
-                visible: !root.dotEnabled && !SettingsData.barConfigs.some(config => config.enabled && !SettingsData.isDotBarConfig(config)) && !SettingsData.dockConfigs.some(dock => dock.enabled && dock.launcherEnabled)
+                visible: !root.dotEnabled && !SettingsData.barConfigs.some(config => config.enabled && !SettingsData.isCompanionIslandConfig(config)) && !SettingsData.dockConfigs.some(dock => dock.enabled && dock.launcherEnabled)
                 onClicked: keyboard => root.parentModal?.navigateTo("keybinds", keyboard)
             }
         }
@@ -218,6 +220,19 @@ Column {
                 }
             }
         }
+    }
+
+    SettingsSplitRow {
+        settingKey: "popupIslandEnabled"
+        tags: ["popup", "island", "companion", "osd", "events", "enable"]
+        iconName: "view_in_ar"
+        iconColor: root.popupIslandEnabled ? Theme.primary : Theme.onSurfaceVariant
+        title: I18n.tr("Pop-up Island")
+        subtitle: I18n.tr("Pops from the screen edge on events alongside any bar layout")
+        navigable: root.popupIslandEnabled
+        checked: root.popupIslandEnabled
+        onNavigated: keyboard => root.parentModal?.navigateTo("dankbar_popup", keyboard)
+        onToggled: value => SettingsData.setPopupIslandEnabled(value, bar.selectedBarId)
     }
 
     SettingsSplitRow {

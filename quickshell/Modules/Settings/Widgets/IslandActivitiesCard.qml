@@ -82,6 +82,20 @@ Column {
             onSliderValueChanged: value => root.store.apply("islandActivitySlotLimit", value)
         }
 
+        SettingsButtonGroupRow {
+            settingKey: root.keyPrefix + "SlotStyle"
+            tags: ["island", "activities", "slots", "separate", "inline", "split", "pod"]
+            visible: root.activitiesEnabled && !SettingsData.isCompanionIslandConfig(root.store.config)
+            resetStore: root.store
+            resetKeys: ["islandSlotStyle"]
+            text: I18n.tr("Style")
+            model: [I18n.tr("Separate", "adjective, frame surfaces mode option, opposite of connected"), I18n.tr("Inline", "system monitor chart legend option")]
+            values: ["detached", "inline"]
+            value: root.store.setting("islandSlotStyle") === "inline" ? "inline" : "detached"
+            fallbackValue: "detached"
+            onValueSelected: value => root.store.apply("islandSlotStyle", value)
+        }
+
         SettingsTextFieldRow {
             settingKey: root.keyPrefix + "ExcludedSources"
             tags: ["island", "activities", "hidden", "exclude", "block", "plugins", "ipc"]

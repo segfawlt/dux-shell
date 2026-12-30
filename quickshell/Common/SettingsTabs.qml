@@ -187,6 +187,15 @@ Singleton {
                     "hint": I18n.tr("Background, corners, spacing, widget style")
                 },
                 {
+                    "id": "dankbar_popup",
+                    "hidden": true,
+                    "aliases": ["popup_island", "island_popup"],
+                    "text": I18n.tr("Pop-up Island"),
+                    "icon": "view_in_ar",
+                    "tabIndex": 97,
+                    "hint": I18n.tr("Pops from the screen edge on events alongside any bar layout")
+                },
+                {
                     "id": "dankbar_dot",
                     "hidden": true,
                     "aliases": ["dot", "dankdot"],

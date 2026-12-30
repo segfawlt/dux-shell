@@ -45,6 +45,8 @@ function compactOpacity(progress) {
     return 1 - Math.max(0, Math.min(1, progress / 0.34));
 }
 
-function expandedOpacity(progress) {
+function expandedOpacity(progress, collapsing) {
+    if (collapsing === true)
+        return Math.max(0, Math.min(1, (progress - 0.52) / 0.44));
     return Math.max(0, Math.min(1, (progress - 0.22) / 0.42));
 }

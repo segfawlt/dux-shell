@@ -58,7 +58,7 @@ function transition(config, surface, from, to) {
 function _surfacesFor(kind, config) {
     if (kind !== "bar" || !config)
         return [kind];
-    var island = config.island === true || config.dot === true || Object.keys(PRESETS.island).some(function (key) {
+    var island = config.island === true || config.dot === true || config.popup === true || Object.keys(PRESETS.island).some(function (key) {
         return key in config;
     });
     return island ? ["bar", "island"] : ["bar"];

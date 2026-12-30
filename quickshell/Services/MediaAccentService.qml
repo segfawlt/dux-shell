@@ -169,10 +169,14 @@ Singleton {
 
     // Blending toward onSurface desaturates into the onSurfaceVariant lyric text, so shift tone in HCT instead.
     function _readableLyricColor(color) {
-        return _readableColor(color, lyricsBackgrounds);
+        return _readableColor(color, backdropColors);
     }
 
     function _readableColor(color, backgrounds) {
+        if (!color)
+            return Theme.primary;
+        if (!backgrounds || backgrounds.length === 0 || !backgrounds[0])
+            return color;
         const hct = Hct.toHct(color);
         const chroma = Math.max(hct.chroma, lyricsChromaMin);
         const backgroundTone = Hct.toHct(backgrounds[0]).tone;

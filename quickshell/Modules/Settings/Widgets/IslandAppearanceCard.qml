@@ -50,6 +50,16 @@ SettingsCard {
         onToggled: checked => root.store.apply("islandPillShape", checked)
     }
 
+    SettingsToggleRow {
+        settingKey: root.keyPrefix + "BorderEnabled"
+        tags: ["island", "border", "outline", "edge"]
+        resetStore: root.store
+        resetKeys: ["islandBorderEnabled"]
+        text: I18n.tr("Border")
+        checked: root.store.setting("islandBorderEnabled") !== false
+        onToggled: checked => root.store.apply("islandBorderEnabled", checked)
+    }
+
     SettingsDropdownRow {
         settingKey: root.keyPrefix + "CompactColor"
         tags: ["island", "color", "colour", "background", "collapsed", "compact"]

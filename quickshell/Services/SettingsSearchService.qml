@@ -143,6 +143,7 @@ Singleton {
             "islandDocked": () => root.conditionBarFor("islandDocked") !== null,
             "islandUnframed": () => !SettingsData.frameEnabled && root.conditionBarFor("islandUnframed") !== null,
             "dotEnabled": () => SettingsData.dotBarConfig?.enabled ?? false,
+            "popupIslandEnabled": () => SettingsData.popupIslandBarConfig?.enabled ?? false,
             "cellularAvailable": () => NetworkService.cellularAvailable,
             "connectionEditorAvailable": () => NetworkService.connectionEditorSupported,
             "wifiDeviceAvailable": () => NetworkService.wifiDevicePresent,

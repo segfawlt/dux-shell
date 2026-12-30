@@ -756,6 +756,17 @@ Singleton {
         onNotification: notif => {
             if (_isNiriWindowCapture(notif))
                 return;
+            if (notif.appName === "niri") {
+                const candidates = [notif.image, notif.appIcon];
+                for (let i = 0; i < candidates.length; i++) {
+                    if (candidates[i] && IslandBuiltinService.claimNiriScreenshot(candidates[i])) {
+                        try {
+                            notif.dismiss();
+                        } catch (e) {}
+                        return;
+                    }
+                }
+            }
 
             notif.tracked = true;
 

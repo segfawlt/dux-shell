@@ -93,7 +93,7 @@ Singleton {
                 if (mediaName.includes("desktop") || appName.includes("screen") || appName === "obs") {
                     if (node.properties["stream.is-live"] === "true") {
                         if (node.audio && node.audio.muted) {
-                            return false;
+                            continue;
                         }
                         return true;
                     }

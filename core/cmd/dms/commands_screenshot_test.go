@@ -3,7 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/duxlabs-dev/dux-shell/core/internal/screenshot"
@@ -188,5 +193,110 @@ func TestApplyScreenshotSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWriteClipboardPreviewPNG(t *testing.T) {
+	buf := thumbnailTestBuffer(t, 1920, 1080)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "preview.png")
+	res := &screenshot.CaptureResult{Buffer: buf, Format: uint32(screenshot.FormatXRGB8888)}
+	if err := writeClipboardPreviewPNG(res, path); err != nil {
+		t.Fatalf("writeClipboardPreviewPNG failed: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cfg, err := png.DecodeConfig(f)
+	if err != nil {
+		t.Fatalf("invalid PNG preview: %v", err)
+	}
+	if cfg.Width != 640 || cfg.Height != 360 {
+		t.Fatalf("preview dimensions = %dx%d, want 640x360", cfg.Width, cfg.Height)
+	}
+}
+
+func TestDeliverScreenshotToIslandClipboardLifecycle(t *testing.T) {
+	buf := thumbnailTestBuffer(t, 800, 400)
+	res := &screenshot.CaptureResult{Buffer: buf, Format: uint32(screenshot.FormatXRGB8888)}
+	dir := t.TempDir()
+	expectedPath := filepath.Join(dir, fmt.Sprintf("dms-ss-clip-4242-%d.png", os.Getpid()))
+	orphanPath := filepath.Join(dir, "dms-ss-clip-999999-1.png")
+	if err := os.WriteFile(orphanPath, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotPayload islandScreenshotCapture
+	claimed, _, _, _ := deliverScreenshotToIslandWithCaller("", true, screenshot.FormatPNG, res, dir, func() (int, bool) {
+		return 4242, true
+	}, func(pid int, payload string) (string, error) {
+		if pid != 4242 {
+			t.Fatalf("pid = %d, want 4242", pid)
+		}
+		if err := json.Unmarshal([]byte(payload), &gotPayload); err != nil {
+			t.Fatalf("bad JSON payload: %v", err)
+		}
+		if _, err := os.Stat(expectedPath); err != nil {
+			t.Fatalf("preview file missing during IPC call: %v", err)
+		}
+		return "ISLAND_CLAIMED", nil
+	})
+	if !claimed {
+		t.Fatal("expected claimed=true")
+	}
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("dead-shell orphan preview must be swept, stat err = %v", err)
+	}
+	if gotPayload.PreviewPath != expectedPath || gotPayload.FilePath != "" || !gotPayload.Clipboard || gotPayload.Format != "png" {
+		t.Fatalf("unexpected payload: %+v", gotPayload)
+	}
+	if _, err := os.Stat(expectedPath); err != nil {
+		t.Fatalf("claimed preview file should remain on disk for shell: %v", err)
+	}
+
+	os.Remove(expectedPath)
+	unclaimed, thumb, tw, th := deliverScreenshotToIslandWithCaller("", true, screenshot.FormatJPEG, res, dir, func() (int, bool) {
+		return 4242, true
+	}, func(_ int, _ string) (string, error) {
+		return "UNCLAIMED", nil
+	})
+	if unclaimed {
+		t.Fatal("expected claimed=false on UNCLAIMED")
+	}
+	if len(thumb) == 0 || tw != 640 || th != 320 {
+		t.Fatalf("unclaimed fallback thumbnail = %dx%d (%d bytes), want 640x320", tw, th, len(thumb))
+	}
+	if _, err := os.Stat(expectedPath); !os.IsNotExist(err) {
+		t.Fatalf("unclaimed preview file must be deleted, stat err = %v", err)
+	}
+
+	errored, thumb, _, _ := deliverScreenshotToIslandWithCaller("", true, screenshot.FormatPNG, res, dir, func() (int, bool) {
+		return 4242, true
+	}, func(_ int, _ string) (string, error) {
+		return "", errors.New("ipc boom")
+	})
+	if errored {
+		t.Fatal("expected claimed=false on IPC error")
+	}
+	if len(thumb) == 0 {
+		t.Fatal("IPC-error fallback thumbnail should be returned for reuse")
+	}
+	if _, err := os.Stat(expectedPath); !os.IsNotExist(err) {
+		t.Fatalf("IPC-error preview file must be deleted, stat err = %v", err)
+	}
+
+	noSession, _, _, _ := deliverScreenshotToIslandWithCaller("", true, screenshot.FormatPNG, res, dir, func() (int, bool) {
+		return 0, false
+	}, func(_ int, _ string) (string, error) {
+		t.Fatal("IPC should not be called without a session")
+		return "", nil
+	})
+	if noSession {
+		t.Fatal("expected claimed=false without session")
+	}
+	if _, err := os.Stat(expectedPath); !os.IsNotExist(err) {
+		t.Fatalf("no-session should not write preview file, stat err = %v", err)
 	}
 }

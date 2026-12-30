@@ -13,11 +13,13 @@ Item {
 
     property MprisPlayer activePlayer
     property real stableLength: 0
+    property bool live: true
+    property int waveTickInterval: Timing.cappedTick
     readonly property bool canSeek: enabled && (activePlayer?.canSeek ?? false) && stableLength > 0
     readonly property real minimumValue: 0
     readonly property real maximumValue: 1
     readonly property real stepSize: stableLength > 0 ? 5 / stableLength : 0
-    readonly property bool wantsPosition: visible && (Window.window?.visible ?? false)
+    readonly property bool wantsPosition: live && visible && (Window.window?.visible ?? false)
     property bool _positionHeld: false
     onWantsPositionChanged: _syncPositionRef(wantsPosition)
     Component.onCompleted: _syncPositionRef(wantsPosition)
@@ -266,6 +268,7 @@ Item {
                 lineWidth: root.waveLineWidth
                 amp: root.waveAmplitude
                 wavelength: root.wavelength
+                tickInterval: root.waveTickInterval
                 showHandle: root.showHandle
                 handleWidth: root.handleWidth
                 handleHeight: root.handleHeight
@@ -275,7 +278,7 @@ Item {
                 playheadColor: root.shownAccent
                 trackColor: root.shownTrack
                 actualProgressColor: root.accentSubtleColor
-                isPlaying: activePlayer && activePlayer.playbackState === MprisPlaybackState.Playing
+                isPlaying: root.live && activePlayer && activePlayer.playbackState === MprisPlaybackState.Playing
                 onFrameTicked: {
                     if (!root.isSeeking)
                         MprisController.refreshPosition(activePlayer);

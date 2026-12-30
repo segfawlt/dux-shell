@@ -536,8 +536,10 @@ test("an island bar keeps its bar widgets through group edits and a removed grou
     const settings = functions(settingsSource, "    ", vm.createContext({ _islandHomeGroupIds: groupIds, _islandHomeLayoutDefault: layoutDefault }));
     const config = { id: "main", island: true, islandHomeLayout: [{ id: "media" }, { id: "dankKDEConnect", background: true }, { id: "clock" }] };
     settings.islandSettings = bar => bar;
-    settings.isIslandBarConfig = bar => bar.island === true || bar.dot === true;
+    settings.isIslandBarConfig = bar => bar.island === true || bar.dot === true || bar.popup === true;
     settings.isDotBarConfig = bar => bar.dot === true;
+    settings.isPopupIslandConfig = bar => bar.popup === true;
+    settings.isCompanionIslandConfig = bar => bar.dot === true || bar.popup === true;
     settings.getBarConfig = () => config;
     settings.setIslandSettings = (id, changes) => Object.assign(config, changes);
     const ids = () => plain(settings.islandWidgetEntries(config).map(entry => entry.id));
@@ -550,6 +552,9 @@ test("an island bar keeps its bar widgets through group edits and a removed grou
     assert.equal(settings.islandWidgetEntries(config)[2].background, true, "widget options survive group edits");
     config.dot = true;
     assert.deepEqual(ids(), ["clock", "media"], "a dot shows only island groups");
+    config.dot = false;
+    config.popup = true;
+    assert.deepEqual(ids(), ["clock", "media"], "a pop-up island shows only island groups");
 });
 
 test("power menu shortcuts open in the island before the modal", () => {

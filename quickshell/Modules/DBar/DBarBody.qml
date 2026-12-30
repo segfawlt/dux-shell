@@ -75,15 +75,15 @@ Item {
     }
     readonly property bool islandBandInteractive: isIsland && !!islandHost && !islandHost.inputSuspended && ((islandHost.scrollEnabled && islandHost.scrollEmptyStrip && !islandHost.floating) || islandHost.satelliteSurfacesOpen)
     readonly property bool scrollExtendToEdge: !isIsland && !usesFrameBarChrome && (barConfig?.scrollExtendToEdge ?? true)
-    readonly property real islandAlongStart: islandSatellitesHugIsland && islandHost ? Math.round(islandHost.currentAlongPos) : 0
-    readonly property real islandAlongEnd: islandSatellitesHugIsland && islandHost ? Math.round(islandHost.currentAlongPos + islandHost.currentVisualAlong) : 0
-    readonly property real islandFrozenStart: !islandHost ? 0 : Math.min(isVertical ? islandHost.motionStartBounds.y : islandHost.motionStartBounds.x, islandHost.targetAlongPos)
-    readonly property real islandFrozenEnd: !islandHost ? 0 : Math.max((isVertical ? islandHost.motionStartBounds.y + islandHost.motionStartBounds.height : islandHost.motionStartBounds.x + islandHost.motionStartBounds.width), islandHost.targetAlongPos + islandHost.targetVisualAlong)
+    readonly property real islandAlongStart: islandSatellitesHugIsland && islandHost ? Math.round(islandHost.clusterAlongPos) : 0
+    readonly property real islandAlongEnd: islandSatellitesHugIsland && islandHost ? Math.round(islandHost.clusterAlongPos + islandHost.clusterVisualAlong) : 0
+    readonly property real islandFrozenStart: !islandHost ? 0 : Math.min(isVertical ? islandHost.motionStartBounds.y : islandHost.motionStartBounds.x, islandHost.clusterTargetAlongPos)
+    readonly property real islandFrozenEnd: !islandHost ? 0 : Math.max((isVertical ? islandHost.motionStartBounds.y + islandHost.motionStartBounds.height : islandHost.motionStartBounds.x + islandHost.motionStartBounds.width), islandHost.clusterTargetAlongPos + islandHost.clusterTargetVisualAlong)
     readonly property bool islandReservesStrip: isIsland && !!islandHost
     readonly property real islandStripClearance: islandSatelliteGap + islandFlareClearance + islandChromeInset
     // Target, not live extent, so widgets return as the sheet starts closing rather than after the spring settles.
-    readonly property real islandReachStart: islandReservesStrip ? islandHost.targetAlongPos : 0
-    readonly property real islandReachEnd: islandReservesStrip ? islandHost.targetAlongPos + islandHost.targetVisualAlong : 0
+    readonly property real islandReachStart: islandReservesStrip ? islandHost.clusterTargetAlongPos : 0
+    readonly property real islandReachEnd: islandReservesStrip ? islandHost.clusterTargetAlongPos + islandHost.clusterTargetVisualAlong : 0
     readonly property real islandLeadingSpread: islandMotionRunning ? Math.max(0, islandAlongStart - islandFrozenStart) : 0
     readonly property real islandTrailingSpread: islandMotionRunning ? Math.max(0, islandFrozenEnd - islandAlongEnd) : 0
     readonly property real contentAlongStart: (isVertical ? barUnitInset.y + topBarContent.anchors.topMargin : barUnitInset.x + topBarContent.anchors.leftMargin)
@@ -1459,7 +1459,7 @@ Item {
                         gothEnabled: barWindow.isIsland && SettingsData.islandSetting(barConfig, "islandSatelliteGothCorners")
                         fillColor: Theme.withAlpha(barWindow.islandSurfaceColor, barWindow.islandSatelliteOpacity)
                         dpr: barWindow._dpr
-                        clearEdge: barWindow.islandSatellitesClipToIsland ? barWindow.islandHost.currentAlongPos - barWindow.islandSatelliteGap - barWindow.islandFlareClearance - (barWindow.isVertical ? barUnitInset.y : barUnitInset.x) : NaN
+                        clearEdge: barWindow.islandSatellitesClipToIsland ? barWindow.islandHost.clusterAlongPos - barWindow.islandSatelliteGap - barWindow.islandFlareClearance - (barWindow.isVertical ? barUnitInset.y : barUnitInset.x) : NaN
                     }
 
                     SectionSurface {
@@ -1480,7 +1480,7 @@ Item {
                         gothEnabled: barWindow.isIsland && SettingsData.islandSetting(barConfig, "islandSatelliteGothCorners")
                         fillColor: Theme.withAlpha(barWindow.islandSurfaceColor, barWindow.islandSatelliteOpacity)
                         dpr: barWindow._dpr
-                        clearEdge: barWindow.islandSatellitesClipToIsland ? barWindow.islandHost.currentAlongPos + barWindow.islandHost.currentVisualAlong + barWindow.islandSatelliteGap + barWindow.islandFlareClearance - (barWindow.isVertical ? barUnitInset.y : barUnitInset.x) : NaN
+                        clearEdge: barWindow.islandSatellitesClipToIsland ? barWindow.islandHost.clusterAlongPos + barWindow.islandHost.clusterVisualAlong + barWindow.islandSatelliteGap + barWindow.islandFlareClearance - (barWindow.isVertical ? barUnitInset.y : barUnitInset.x) : NaN
                     }
 
                     MouseArea {
