@@ -5,7 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Services.Mpris
 import qs.Common
-import "../Modules/DDash/Media/MediaSources.js" as MediaSources
+import "../Common/MprisRules.js" as MprisRules
 
 Singleton {
     id: root
@@ -434,11 +434,14 @@ Singleton {
             _persistIdentity(player.identity);
     }
 
-    function setPinned(identity: string): void {
+    function setPinned(identity, preferredPlayer) {
         if (SessionData.pinnedPlayerIdentity !== identity)
             SessionData.set("pinnedPlayerIdentity", identity);
         if (selectionHoldCount > 0 && identity !== "") {
-            const pinned = _findPinnedPlayer(identity);
+            const preferred = (preferredPlayer && preferredPlayer.identity === identity && !isIdle(preferredPlayer) && !isFirefoxYoutubeHoverPreview(preferredPlayer))
+                ? preferredPlayer
+                : null;
+            const pinned = preferred ?? _findPinnedPlayer(identity);
             if (pinned) {
                 setActivePlayer(pinned);
                 return;
@@ -625,7 +628,7 @@ Singleton {
     }
 
     function isFirefoxYoutubeHoverPreview(player: MprisPlayer): bool {
-        return MediaSources.isYoutubeHoverPreview(player);
+        return MprisRules.isYoutubeHoverPreview(player);
     }
 
     function play(): void {

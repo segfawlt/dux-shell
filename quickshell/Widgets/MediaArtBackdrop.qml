@@ -91,6 +91,7 @@ Item {
         visible: ready && (front || root.transitioning)
 
         function reveal(fromOpacity = 0) {
+            opacity = fromOpacity;
             fadeIn.from = fromOpacity;
             fadeIn.restart();
         }

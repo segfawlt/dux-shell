@@ -18,6 +18,7 @@ DSlider {
     signal volumeChangedByUser(real volume)
     signal muteRequested
 
+    focusPolicy: (enabled || activeFocus) ? (wheelEnabled ? Qt.WheelFocus : Qt.StrongFocus) : Qt.NoFocus
     size: "m"
     focusRingColor: MediaAccentService.focusRing
     insetIcon: volumeIcon

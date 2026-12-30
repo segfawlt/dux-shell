@@ -1,7 +1,7 @@
 .pragma library
+.import "../../../Common/MprisRules.js" as MprisRules
 
 var _MEDIA_SUFFIX_RE = /\s+(?:[-|—–]\s+(?:youtube\s+music|youtube|mozilla\s+firefox|zen\s+browser)|\|\s+(?:spotify|soundcloud|twitch))\s*$/i;
-var _YOUTUBE_ROOT_RE = /^https?:\/\/(www\.)?youtube\.com\/?($|\?|#)/i;
 var _GENERIC_ICON_PREFIX_RE = /^(?:audio|applications|multimedia)-/i;
 
 function _hasOwn(map, key) {
@@ -73,14 +73,7 @@ function mprisKey(playerOrKey) {
 }
 
 function isYoutubeHoverPreview(player) {
-    if (!player)
-        return false;
-    const id = String(player.identity || "").toLowerCase();
-    const desktop = ("desktopEntry" in player && player.desktopEntry) ? String(player.desktopEntry).toLowerCase() : "";
-    if (!id.includes("firefox") && !id.includes("zen") && !desktop.includes("firefox") && !desktop.includes("zen"))
-        return false;
-    const url = String(player.url !== undefined ? player.url : (player.metadata?.["xesam:url"] || ""));
-    return _YOUTUBE_ROOT_RE.test(url);
+    return MprisRules.isYoutubeHoverPreview(player);
 }
 
 function stripMediaTitleSuffix(title) {
@@ -247,17 +240,25 @@ function _titlesMatch(a, b, minLen) {
     return left.includes(right) || right.includes(left);
 }
 
+function _titlesExactMatch(a, b, minLen) {
+    const left = stripMediaTitleSuffix(a).toLowerCase();
+    const right = stripMediaTitleSuffix(b).toLowerCase();
+    if (!left || !right || left.length < minLen)
+        return false;
+    return left === right;
+}
+
 var _PAIR_NONE = 0;
 var _PAIR_APP_COMPATIBLE = 1;
 var _PAIR_CROSS_APP_TITLE = 2;
 var _PAIR_APP_AND_TITLE = 3;
 
-function _pairScore(player, stream) {
+function _pairScore(player, stream, streamOwnedByApp) {
     const appMatches = appNamesMatch(player.identity, player.desktopEntry, stream.appName, stream.binary, stream.appId);
     if (appMatches && _titlesMatch(player.title, stream.mediaName, 3))
         return _PAIR_APP_AND_TITLE;
     const streamGeneric = isGenericMediaName(stream.mediaName, stream.appName, stream.binary, player.identity, player.desktopEntry);
-    if (!streamGeneric && _titlesMatch(player.title, stream.mediaName, 4))
+    if (!appMatches && !streamOwnedByApp && !streamGeneric && _titlesExactMatch(player.title, stream.mediaName, 4))
         return _PAIR_CROSS_APP_TITLE;
     const playerTitle = stripMediaTitleSuffix(player.title || "").trim();
     if (appMatches && (!playerTitle || streamGeneric))
@@ -271,13 +272,22 @@ function buildSources(players, streams, activeSourceKey) {
     const activeTarget = String(activeSourceKey || "");
 
     const filteredPlayers = [];
+    const filteredKeys = [];
     for (let pi = 0; pi < playerList.length; pi++) {
         const p = playerList[pi];
         if (!p)
             continue;
         const entryKey = mprisKey(p.key !== undefined && p.key !== null && p.key !== "" ? p.key : pi);
-        if (!isYoutubeHoverPreview(p) || (activeTarget !== "" && entryKey === activeTarget))
+        if (!isYoutubeHoverPreview(p) || (activeTarget !== "" && entryKey === activeTarget)) {
             filteredPlayers.push(p);
+            filteredKeys.push(entryKey);
+        }
+    }
+
+    const streamOwnedByApp = new Array(streamList.length);
+    for (let si = 0; si < streamList.length; si++) {
+        const stream = streamList[si];
+        streamOwnedByApp[si] = !!stream && filteredPlayers.some(p => appNamesMatch(p.identity, p.desktopEntry, stream.appName, stream.binary, stream.appId));
     }
 
     const candidates = [];
@@ -287,7 +297,7 @@ function buildSources(players, streams, activeSourceKey) {
             const stream = streamList[si];
             if (!stream)
                 continue;
-            const score = _pairScore(player, stream);
+            const score = _pairScore(player, stream, streamOwnedByApp[si]);
             if (score > 0)
                 candidates.push({ pi: pi, si: si, score: score });
         }
@@ -320,7 +330,7 @@ function buildSources(players, streams, activeSourceKey) {
         const pairedStream = pairedIndex !== undefined ? streamList[pairedIndex] : null;
         const baseLabel = String(p.identity || p.desktopEntry || "").trim();
         const title = String(p.title || "").trim();
-        const entryKey = mprisKey(p.key !== undefined && p.key !== null && p.key !== "" ? p.key : pi);
+        const entryKey = filteredKeys[pi];
         const isActive = activeTarget !== "" && entryKey === activeTarget;
         if (isActive)
             matchedActive = true;
@@ -500,6 +510,108 @@ function stabilizeSourceOrder(entries, previousRecords) {
     return ordered;
 }
 
+function peekOtherSources(sources, activeIndex, maxIcons, isLiveFn) {
+    if (!Array.isArray(sources) || sources.length <= 1)
+        return { items: [], otherCount: 0, extraCount: 0 };
+    const cap = Math.max(0, Number(maxIcons) || 0);
+    const liveOthers = [];
+    const idleOthers = [];
+    for (let i = 0; i < sources.length; i++) {
+        if (i === activeIndex || !sources[i])
+            continue;
+        const live = typeof isLiveFn === "function" ? !!isLiveFn(sources[i]) : false;
+        if (live)
+            liveOthers.push(sources[i]);
+        else
+            idleOthers.push(sources[i]);
+    }
+    const ordered = liveOthers.concat(idleOthers);
+    const items = cap > 0 ? ordered.slice(0, cap) : [];
+    return {
+        items: items,
+        otherCount: ordered.length,
+        extraCount: Math.max(0, ordered.length - items.length)
+    };
+}
+
+function layoutSplitSourceHeader(otherCount, maxSplitWidth, options) {
+    const others = Math.max(0, Math.floor(Number(otherCount) || 0));
+    if (others === 0) {
+        return {
+            showTrailing: false,
+            peekCount: 0,
+            extraCount: 0,
+            trailingWidth: 0
+        };
+    }
+
+    const opts = options || {};
+    const availW = Math.max(0, Number(maxSplitWidth) || 0);
+    const seamGap = Math.max(0, Number(opts.seamGap) || 0);
+    const trailPadH = Math.max(0, Number(opts.trailPadH) || 0);
+    const iconSpacing = Math.max(0, Number(opts.iconSpacing) || 0);
+    const chevronSize = Math.max(0, Number(opts.chevronSize) || 0);
+    const avatarSize = Math.max(0, Number(opts.avatarSize) || 0);
+    const avatarOverlap = Math.max(0, Number(opts.avatarOverlap) || 0);
+    const minLeadWidth = Math.max(0, Number(opts.minLeadWidth) || 0);
+    const extraIconLeadWidth = Math.max(minLeadWidth, Number(opts.extraIconLeadWidth) || minLeadWidth);
+    const oneDigitBadgeWidth = Math.max(0, Number(opts.oneDigitBadgeWidth) || 0);
+    const multiDigitBadgeWidth = Math.max(0, Number(opts.multiDigitBadgeWidth) || 0);
+    const hardMaxIcons = Math.max(1, Math.floor(Number(opts.hardMaxIcons) || 4));
+    const rawBadgeMax = Math.floor(Number(opts.badgeMaxIcons) || hardMaxIcons);
+    const badgeMaxIcons = Math.max(1, Math.min(hardMaxIcons, rawBadgeMax));
+
+    function stackWidth(count) {
+        if (count <= 0)
+            return 0;
+        return avatarSize + (count - 1) * Math.max(1, avatarSize - avatarOverlap);
+    }
+
+    function badgeWidth(extra) {
+        if (extra <= 0)
+            return 0;
+        return extra < 10 ? oneDigitBadgeWidth : multiDigitBadgeWidth;
+    }
+
+    function trailWidthFor(peekCount, extra) {
+        return trailPadH * 2
+            + (peekCount > 0 ? stackWidth(peekCount) + iconSpacing : 0)
+            + (extra > 0 ? badgeWidth(extra) + iconSpacing : 0)
+            + chevronSize;
+    }
+
+    const candidates = [];
+    if (others === 1) {
+        candidates.push(1);
+    } else {
+        const topCap = others <= hardMaxIcons ? others : Math.min(others, badgeMaxIcons);
+        for (let n = topCap; n >= 2; n--)
+            candidates.push(n);
+    }
+    candidates.push(0);
+
+    let chosenPeek = 0;
+    for (let i = 0; i < candidates.length; i++) {
+        const n = candidates[i];
+        if (n <= 0)
+            break;
+        const requiredLead = n > 2 ? extraIconLeadWidth : minLeadWidth;
+        const extra = Math.max(0, others - n);
+        if (availW >= requiredLead + seamGap + trailWidthFor(n, extra)) {
+            chosenPeek = n;
+            break;
+        }
+    }
+
+    const finalExtra = Math.max(0, others - chosenPeek);
+    return {
+        showTrailing: true,
+        peekCount: chosenPeek,
+        extraCount: finalExtra,
+        trailingWidth: Math.min(availW, trailWidthFor(chosenPeek, finalExtra))
+    };
+}
+
 function _clampStripInt(val, lo, hi) {
     const n = Math.floor(Number(val) || 0);
     if (n < lo)
@@ -514,11 +626,20 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     const m = metrics || {};
     const gap = Math.max(0, Math.floor(Number(m.gap) || 0));
     const fullW = Math.max(1, Math.floor(Number(m.fullWidth) || 32));
-    const overflowW = Math.max(1, Math.floor(Number(m.overflowWidth) || 36));
+    const fallbackOvW = Math.max(1, Math.floor(Number(m.overflowWidth) || 52));
+    const oneDigitOvW = Math.max(1, Math.floor(Number(m.oneDigitOverflowWidth) || fallbackOvW));
+    const multiDigitOvW = Math.max(oneDigitOvW, Math.floor(Number(m.multiDigitOverflowWidth) || oneDigitOvW));
     const minActiveW = Math.max(fullW, Math.floor(Number(m.minActiveWidth) || 112));
     const comfortActiveW = Math.max(minActiveW, Math.floor(Number(m.comfortActiveWidth) || 140));
+    const minLabeledW = Math.max(fullW * 2, Math.floor(Number(m.minLabeledWidth) || Math.round(minActiveW * 0.72)));
+    const maxLabeledW = Math.max(minLabeledW, Math.floor(Number(m.maxLabeledWidth) || comfortActiveW));
+    const rawLabeledRatio = Number(m.labeledBudgetRatio);
+    const labeledRatio = (Number.isFinite(rawLabeledRatio) && rawLabeledRatio > 0 && rawLabeledRatio <= 1)
+        ? rawLabeledRatio
+        : 1;
     const w = Math.max(0, Math.floor(Number(railWidth) || 0));
     const maxActiveW = Math.max(minActiveW, Math.floor(Number(m.maxActiveWidth) || minActiveW));
+    const ovWFor = hiddenCount => hiddenCount < 10 ? oneDigitOvW : multiDigitOvW;
 
     if (n <= 0) {
         return {
@@ -560,7 +681,7 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     }
 
     if (n === 1) {
-        const actW = Math.min(maxActiveW, w);
+        const actW = w;
         return {
             start: 0,
             end: 0,
@@ -583,25 +704,34 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     const fitActiveFloor = n <= 4 ? minActiveW : Math.min(maxActiveW, comfortActiveW);
     if (availForActive >= fitActiveFloor) {
         const actCap = Math.min(maxActiveW, availForActive);
+        const labeledBudget = Math.floor(w * labeledRatio);
+        const reservedActive = Math.min(actCap, comfortActiveW);
+        const perSibling = Math.floor((labeledBudget - reservedActive - (n - 1) * gap) / (n - 1));
+        const promoteLabeled = n <= 4 && perSibling >= minLabeledW && actCap >= minLabeledW;
+        const siblingCap = promoteLabeled ? Math.min(maxLabeledW, perSibling) : fullW;
+        const finalActCap = promoteLabeled
+            ? Math.min(maxActiveW, Math.max(minActiveW, labeledBudget - (n - 1) * (siblingCap + gap)))
+            : actCap;
+        const siblingTier = promoteLabeled ? "labeled" : "full";
         const allSlots = new Array(n);
         for (let i = 0; i < n; i++) {
             const isAct = i === active;
             allSlots[i] = {
                 index: i,
-                tier: isAct ? "active" : "full",
-                targetWidth: isAct ? actCap : fullW
+                tier: isAct ? "active" : siblingTier,
+                targetWidth: isAct ? finalActCap : siblingCap
             };
         }
         return {
             start: 0,
             end: n - 1,
-            activeCap: actCap,
+            activeCap: finalActCap,
             showOverflow: false,
             overflowWidth: 0,
             hiddenCount: 0,
             hiddenIndices: [],
             slots: allSlots,
-            totalMaxWidth: actCap + siblingCost
+            totalMaxWidth: finalActCap + (n - 1) * (siblingCap + gap)
         };
     }
 
@@ -635,12 +765,26 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
         };
     }
 
-    if (w < minActiveW + gap + overflowW) {
+    let unfocusedCount = -1;
+    let ovW = ovWFor(n - 1);
+    for (let u = n - 2; u >= 0; u--) {
+        const hiddenCount = (n - 1) - u;
+        const candidateOvW = ovWFor(hiddenCount);
+        const floorNeeded = (u > 0 ? comfortActiveW : minActiveW) + u * (fullW + gap) + gap + candidateOvW;
+        if (floorNeeded <= w) {
+            unfocusedCount = u;
+            ovW = candidateOvW;
+            break;
+        }
+    }
+
+    if (unfocusedCount < 0) {
         const avail = w - gap;
-        const ovW = avail >= fullW + overflowW
-            ? overflowW
-            : Math.max(1, Math.floor(avail * (overflowW / (minActiveW + overflowW))));
-        const actW = Math.min(maxActiveW, Math.max(1, avail - ovW));
+        const minOv = ovWFor(n - 1);
+        const clampedOvW = avail >= fullW + minOv
+            ? minOv
+            : Math.max(1, Math.floor(avail * (minOv / (minActiveW + minOv))));
+        const actW = Math.min(maxActiveW, Math.max(1, avail - clampedOvW));
         const narrowSlots = new Array(n);
         const narrowHidden = [];
         for (let i = 0; i < n; i++) {
@@ -656,18 +800,14 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
             end: active,
             activeCap: actW,
             showOverflow: true,
-            overflowWidth: ovW,
+            overflowWidth: clampedOvW,
             hiddenCount: narrowHidden.length,
             hiddenIndices: narrowHidden,
             slots: narrowSlots,
-            totalMaxWidth: actW + gap + ovW
+            totalMaxWidth: actW + gap + clampedOvW
         };
     }
 
-    const ovW = overflowW;
-    const budget = w - ovW - gap;
-    const rawUnfocused = Math.floor((budget - comfortActiveW) / (fullW + gap));
-    const unfocusedCount = rawUnfocused >= 2 ? Math.min(n - 2, rawUnfocused) : 0;
     const k = 1 + unfocusedCount;
     const maxStart = n - k;
     let start = (typeof prevStart === "number" && !Number.isNaN(prevStart))
@@ -678,7 +818,7 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
     else if (active >= start + k)
         start = active - k + 1;
     const end = start + k - 1;
-    const actW = Math.min(maxActiveW, budget - unfocusedCount * (fullW + gap));
+    const actW = Math.min(maxActiveW, (w - ovW - gap) - unfocusedCount * (fullW + gap));
 
     const slots = new Array(n);
     const hiddenIndices = [];
@@ -713,4 +853,98 @@ function layoutSourceStrip(count, activeIndex, railWidth, metrics, prevStart) {
         slots: slots,
         totalMaxWidth: totalMaxWidth
     };
+}
+
+function _streamVolumeIcon(volume, muted) {
+    if (muted)
+        return "volume_off";
+    const v = Number(volume);
+    if (!(v > 0))
+        return "volume_mute";
+    return v <= 0.33 ? "volume_down" : "volume_up";
+}
+
+function resolveSourceStatus(state) {
+    if (!state || !state.kind) {
+        return {
+            icon: "music_note",
+            stateKey: "stopped",
+            live: false,
+            cavaActive: false,
+            appFallbackIcon: "music_note"
+        };
+    }
+
+    if (state.kind === "mpris") {
+        const streamSilent = !!state.hasStreamAudio && (!!state.streamMuted || !(Number(state.streamVolume) > 0));
+        const playerSilent = !!state.playerVolumeMuted;
+        const isPlaying = state.playbackState === "playing";
+        const isPaused = state.playbackState === "paused";
+
+        let icon = "music_note";
+        let stateKey = "stopped";
+        if (streamSilent) {
+            icon = _streamVolumeIcon(state.streamVolume, state.streamMuted);
+            stateKey = "muted";
+        } else if (playerSilent) {
+            icon = "music_off";
+            stateKey = "muted";
+        } else if (isPlaying) {
+            icon = "graphic_eq";
+            stateKey = "playing";
+        } else if (isPaused) {
+            icon = "pause";
+            stateKey = "paused";
+        }
+
+        const live = isPlaying && !streamSilent && !playerSilent;
+        return {
+            icon: icon,
+            stateKey: stateKey,
+            live: live,
+            cavaActive: live,
+            appFallbackIcon: "music_note"
+        };
+    }
+
+    if (!state.hasStreamAudio) {
+        if (state.held) {
+            return {
+                icon: "volume_up",
+                stateKey: "active",
+                live: true,
+                cavaActive: false,
+                appFallbackIcon: "volume_up"
+            };
+        }
+        return {
+            icon: "volume_off",
+            stateKey: "muted",
+            live: false,
+            cavaActive: false,
+            appFallbackIcon: "volume_off"
+        };
+    }
+
+    const silent = !!state.streamMuted || !(Number(state.streamVolume) > 0);
+    const volIcon = _streamVolumeIcon(state.streamVolume, state.streamMuted);
+    return {
+        icon: volIcon,
+        stateKey: silent ? "muted" : "active",
+        live: !silent,
+        cavaActive: false,
+        appFallbackIcon: volIcon
+    };
+}
+
+function shouldShowTrailingStatus(status, showingFallbackIcon) {
+    if (!status)
+        return false;
+    if (status.cavaActive)
+        return true;
+    if (!status.icon)
+        return false;
+    if (showingFallbackIcon && status.icon === status.appFallbackIcon)
+        return false;
+    return true;
 }

@@ -20,12 +20,13 @@ FocusScope {
     property Item returnFocusItem: null
     property string shownPanel: ""
     property bool closedByKey: false
+    property bool pendingScrollbarFlash: false
 
     readonly property var panels: ["players", "devices", "volume", "lyrics"]
     readonly property string requestedPanel: root.player.panel
     readonly property bool opened: root.player.live && panels.includes(requestedPanel)
     readonly property bool shown: opened || progress > 0
-    readonly property bool animationsEnabled: !Theme.reduceMotion
+    readonly property bool animationsEnabled: !Theme.reduceMotion && DashMetrics.animationsEnabled
     // Material's shared axis: the controls slide out and fade first, then the sheet slides in from the
     // other side and fades in, so the two never show at once. Closing plays it backwards.
     readonly property real progress: motion.value
@@ -94,11 +95,32 @@ FocusScope {
         x: root.pageShift
     }
 
+    function triggerScrollbarFlash() {
+        if (!pendingScrollbarFlash || !root.opened)
+            return;
+        if (!SettingsData.scrollbarsEnabled || !flickable.showScrollBar) {
+            pendingScrollbarFlash = false;
+            return;
+        }
+        if (flickable.contentHeight <= flickable.height || flickable.height <= 0)
+            return;
+        pendingScrollbarFlash = false;
+        flickable.verticalScrollBar._scrollBarActive = true;
+        flickable.verticalScrollBar.hideTimer.restart();
+    }
+
+    function flashOverflowScrollbar() {
+        pendingScrollbarFlash = true;
+        Qt.callLater(() => root.triggerScrollbarFlash());
+    }
+
     onRequestedPanelChanged: {
         if (!panels.includes(requestedPanel))
             return;
         shownPanel = requestedPanel;
         flickable.contentY = 0;
+        if (root.opened)
+            flashOverflowScrollbar();
     }
 
     onListsLyricsChanged: {
@@ -116,8 +138,10 @@ FocusScope {
         if (opened) {
             closedByKey = false;
             root.forceActiveFocus(Qt.OtherFocusReason);
+            flashOverflowScrollbar();
             return;
         }
+        pendingScrollbarFlash = false;
         if (!FocusNavigation.containsFocus(root))
             return;
         // Only a sheet left by keyboard hands back a focus ring, and the controls it returns to turn
@@ -135,26 +159,34 @@ FocusScope {
         root.player.panel = "";
     }
 
+    function applyFocusTarget(showRing, resolveTargets) {
+        if (!root.opened)
+            return;
+        const list = typeof resolveTargets === "function" ? resolveTargets() : (resolveTargets || []);
+        const target = list.find(item => item?.visible && item.enabled) ?? backButton;
+        if (!target)
+            return;
+        if (showRing)
+            FocusNavigation.focusItem(target, false);
+        else
+            target.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
     function handoffFocus(showRing, resolveTargets) {
-        Qt.callLater(() => {
-            if (!root.opened)
-                return;
-            const list = typeof resolveTargets === "function" ? resolveTargets() : (resolveTargets || []);
-            const target = list.find(item => item?.visible && item.enabled) ?? backButton;
-            if (!target)
-                return;
-            if (showRing)
-                FocusNavigation.focusItem(target, false);
-            else
-                target.forceActiveFocus(Qt.OtherFocusReason);
-        });
+        Qt.callLater(() => root.applyFocusTarget(showRing, resolveTargets));
     }
 
     function handoffRowFocus(row, keyboard, resolveTargets) {
         const showRing = keyboard || (row?.visualFocus ?? false);
         if (!showRing && !FocusNavigation.containsFocus(row))
             return;
-        handoffFocus(showRing, resolveTargets);
+        if (row)
+            row.handoffPending = true;
+        Qt.callLater(() => {
+            if (row)
+                row.handoffPending = false;
+            root.applyFocusTarget(showRing, resolveTargets);
+        });
     }
 
     function lyricsTitle(choice) {
@@ -296,7 +328,7 @@ FocusScope {
                 case "devices":
                     return I18n.tr("Play on", "Audio output selection sheet title");
                 case "volume":
-                    return (root.player.streamFocused || root.player.usePlayerVolume) ? I18n.tr("Media volume") : I18n.tr("Volume");
+                    return root.player.hasDedicatedVolume ? I18n.tr("Media volume") : I18n.tr("Volume");
                 case "lyrics":
                     return I18n.tr("Lyrics providers", "Lyrics source priority settings");
                 }
@@ -313,14 +345,14 @@ FocusScope {
 
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            visible: root.shownPanel === "players" && root.player.liveSourceCount >= 2
+            visible: root.shownPanel === "players" && root.player.hasSilenceableOthers
             buttonHeight: backButton.height
             variant: "tonal"
             backgroundColor: Theme.chipSurfaceNested
             textColor: Theme.onSurface
             focusRingColor: root.player.focusRing
             iconName: "pause"
-            text: I18n.tr("Pause others", "Pause other playing media sources")
+            text: I18n.tr("Silence others", "Pause or mute other active audio sources")
             Keys.onTabPressed: root.cycleFocus(false)
             Keys.onBacktabPressed: root.cycleFocus(true)
             onClicked: root.player.pauseOtherSources()
@@ -328,6 +360,36 @@ FocusScope {
                 if (visible || !root.opened || !FocusNavigation.containsFocus(pauseOthersButton))
                     return;
                 root.handoffFocus(pauseOthersButton.visualFocus, [backButton]);
+            }
+        }
+    }
+
+    WheelHandler {
+        id: sheetOuterWheel
+
+        property bool forwarded: false
+
+        enabled: root.opened
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: event => {
+            const localPt = flickable.mapFromItem(root, sheetOuterWheel.point.position);
+            if (flickable.contains(localPt)) {
+                forwarded = false;
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            if (flickable.contentHeight <= flickable.height) {
+                forwarded = false;
+                return;
+            }
+            forwarded = true;
+            flickable.forwardWheel(event);
+        }
+        onActiveChanged: {
+            if (!active && forwarded) {
+                forwarded = false;
+                flickable.forwardWheelEnd();
             }
         }
     }
@@ -340,6 +402,8 @@ FocusScope {
         anchors.topMargin: header.y + header.height + Theme.spacingM
         contentHeight: content.implicitHeight
         clip: true
+        onContentHeightChanged: Qt.callLater(() => root.triggerScrollbarFlash())
+        onHeightChanged: Qt.callLater(() => root.triggerScrollbarFlash())
 
         Column {
             id: content
@@ -369,12 +433,13 @@ FocusScope {
                         readonly property bool isPinned: !!playerObj?.identity && MprisController.pinnedIdentity === playerObj.identity
                         readonly property string dbusAppId: playerObj?.dbusName ? String(playerObj.dbusName).replace(/^org\.mpris\.MediaPlayer2\./, "").replace(/\.instance.*$/, "") : ""
                         readonly property string appId: entry?.appId || playerObj?.desktopEntry || dbusAppId || playerObj?.identity || ""
-                        readonly property bool hasStream: !!entry?.stream?.audio
-                        readonly property bool hasPlayerVolume: !hasStream && active && root.player.usePlayerVolume
-                        readonly property bool showsVolume: active && (hasStream || hasPlayerVolume)
+                        readonly property bool hasPlayerVolume: active && root.player.usePlayerVolume
+                        readonly property bool hasStream: !hasPlayerVolume && !!entry?.stream?.audio
+                        readonly property bool showsVolume: active && (hasPlayerVolume || hasStream)
+                        readonly property string trackSummary: [playerObj?.trackTitle, playerObj?.trackArtist].filter(Boolean).join(" · ")
 
-                        title: entry?.chipLabel || playerObj?.identity || ""
-                        subtitle: [playerObj?.trackTitle, playerObj?.trackArtist].filter(Boolean).join(" · ")
+                        title: (trackSummary !== "" ? entry?.baseLabel : entry?.chipLabel) || playerObj?.identity || entry?.chipLabel || ""
+                        subtitle: trackSummary
                         active: !root.player.streamFocused && playerObj === root.player.activePlayer
                         onClicked: keyboard => {
                             if (!entry)
@@ -392,87 +457,29 @@ FocusScope {
                             fallbackIconColor: playerRow.iconColor
                         }
 
-                        focusTargets: (clickable ? [playerRow] : []).concat([toggleButton, pinButton], playerVolumeLoader.item?.focusTargets ?? [])
-
-                        Component {
-                            id: playerSinkVolumeComponent
-
-                            MediaSinkVolume {
-                                node: playerRow.entry?.stream ?? null
-                                hostCyclesFocus: true
-                                onCycleFocusRequested: backwards => root.cycleFocus(backwards)
-                                label: playerRow.title
-                                contentColor: playerRow.titleColor
-                                rowColor: playerRow.rowColor
-                                insetColor: Theme.chipSurfaceNested
-                            }
-                        }
-
-                        Component {
-                            id: playerMprisVolumeComponent
-
-                            RowLayout {
-                                readonly property var focusTargets: [mprisMuteButton, mprisVolumeSlider]
-
-                                spacing: Theme.spacingS
-
-                                DActionButton {
-                                    id: mprisMuteButton
-                                    focusRingColor: root.player.focusRing
-                                    buttonSize: Theme.iconButtonSize
-                                    iconName: mprisVolumeSlider.volumeIcon
-                                    iconColor: playerRow.titleColor
-                                    Accessible.name: mprisVolumeSlider.muteLabel
-                                    onClicked: mprisVolumeSlider.muteRequested()
-                                    Keys.onTabPressed: event => {
-                                        event.accepted = true;
-                                        root.cycleFocus(false);
-                                    }
-                                    Keys.onBacktabPressed: event => {
-                                        event.accepted = true;
-                                        root.cycleFocus(true);
-                                    }
-                                }
-
-                                MediaVolumeSlider {
-                                    id: mprisVolumeSlider
-                                    Layout.fillWidth: true
-                                    size: "xs"
-                                    insetIcon: ""
-                                    volume: root.player.currentVolume
-                                    muted: root.player.volumeMuted
-                                    maximumVolume: root.player.maxVolumePercent
-                                    fillColor: playerRow.titleColor
-                                    fillTextColor: playerRow.rowColor
-                                    trackColor: Theme.chipSurfaceNested
-                                    trackTextColor: playerRow.titleColor
-                                    focusRingColor: root.player.focusRing
-                                    Accessible.name: I18n.tr("Volume") + ": " + playerRow.title
-                                    Keys.onTabPressed: event => {
-                                        event.accepted = true;
-                                        root.cycleFocus(false);
-                                    }
-                                    Keys.onBacktabPressed: event => {
-                                        event.accepted = true;
-                                        root.cycleFocus(true);
-                                    }
-                                    onVolumeChangedByUser: volume => root.player.setVolume(volume)
-                                    onMuteRequested: root.player.toggleMute()
-                                }
-                            }
-                        }
+                        focusTargets: (clickable ? [playerRow] : []).concat(toggleButton.enabled ? [toggleButton] : [], [pinButton], playerVolumeLoader.item?.focusTargets ?? [])
 
                         body: Loader {
                             id: playerVolumeLoader
                             width: parent.width
                             active: playerRow.showsVolume
                             visible: active
-                            sourceComponent: playerRow.hasStream ? playerSinkVolumeComponent : playerMprisVolumeComponent
+
+                            sourceComponent: SheetVolumeControl {
+                                useCustomControl: true
+                                customVolume: root.player.currentVolume
+                                customMuted: root.player.volumeMuted
+                                customMaxVolume: root.player.maxVolumePercent
+                                label: playerRow.title
+                                contentColor: playerRow.titleColor
+                                rowColor: playerRow.rowColor
+                            }
                         }
 
                         DActionButton {
                             id: toggleButton
 
+                            enabled: !!playerRow.playerObj && (playerRow.playerObj.canTogglePlaying || (playerRow.isPlaying ? playerRow.playerObj.canPause : playerRow.playerObj.canPlay))
                             iconName: playerRow.isPlaying ? "pause" : "play_arrow"
                             iconColor: playerRow.active ? playerRow.iconColor : Theme.onSurfaceVariant
                             focusRingColor: root.player.focusRing
@@ -495,8 +502,12 @@ FocusScope {
                             Keys.onTabPressed: root.cycleFocus(false)
                             Keys.onBacktabPressed: root.cycleFocus(true)
                             onClicked: {
-                                if (playerRow.playerObj?.identity)
-                                    MprisController.setPinned(playerRow.isPinned ? "" : playerRow.playerObj.identity);
+                                if (!playerRow.playerObj?.identity)
+                                    return;
+                                const pinning = !playerRow.isPinned;
+                                MprisController.setPinned(pinning ? playerRow.playerObj.identity : "", pinning ? playerRow.playerObj : null);
+                                if (pinning && playerRow.entry)
+                                    root.player.activateSource(playerRow.entry);
                             }
                         }
                     }
@@ -573,14 +584,14 @@ FocusScope {
                             active: streamRow.active && streamRow.hasStream
                             visible: active
 
-                            sourceComponent: MediaSinkVolume {
-                                node: streamRow.entry?.stream ?? null
-                                hostCyclesFocus: true
-                                onCycleFocusRequested: backwards => root.cycleFocus(backwards)
+                            sourceComponent: SheetVolumeControl {
+                                useCustomControl: true
+                                customVolume: root.player.currentVolume
+                                customMuted: root.player.volumeMuted
+                                customMaxVolume: root.player.maxVolumePercent
                                 label: streamRow.title
                                 contentColor: streamRow.titleColor
                                 rowColor: streamRow.rowColor
-                                insetColor: Theme.chipSurfaceNested
                             }
                         }
                     }
@@ -623,14 +634,11 @@ FocusScope {
                             active: deviceRow.active && !!deviceRow.modelData?.audio
                             visible: active
 
-                            sourceComponent: MediaSinkVolume {
+                            sourceComponent: SheetVolumeControl {
                                 node: deviceRow.modelData
-                                hostCyclesFocus: true
-                                onCycleFocusRequested: backwards => root.cycleFocus(backwards)
                                 label: deviceRow.title
                                 contentColor: deviceRow.titleColor
                                 rowColor: deviceRow.rowColor
-                                insetColor: Theme.chipSurfaceNested
                             }
                         }
                     }
@@ -677,7 +685,7 @@ FocusScope {
 
                 StyledText {
                     width: parent.width
-                    text: root.player.streamFocused ? (root.player.presentation?.identity ?? "") : (root.player.usePlayerVolume ? root.player.activePlayer?.identity ?? "" : AudioService.displayName(AudioService.sink))
+                    text: root.player.streamFocused ? (root.player.presentation?.identity ?? "") : ((root.player.usePlayerVolume || root.player.useStreamVolume) ? (root.player.activePlayer?.identity ?? "") : AudioService.displayName(AudioService.sink))
                     color: Theme.onSurfaceVariant
                     font.pixelSize: Theme.fontSizeMedium
                     elide: Text.ElideRight
@@ -711,11 +719,62 @@ FocusScope {
         }
     }
 
+    Rectangle {
+        anchors.left: flickable.left
+        anchors.right: flickable.right
+        anchors.bottom: flickable.bottom
+        height: Theme.spacingXL
+        z: 1
+        visible: flickable.visible && (flickable.contentHeight - flickable.contentY - flickable.height > 1)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Theme.withAlpha(root.surfaceColor, 0) }
+            GradientStop { position: 1.0; color: root.surfaceColor }
+        }
+    }
+
+    component SheetVolumeControl: MediaSinkVolume {
+        id: sheetVol
+
+        readonly property Item winFocus: Window.activeFocusItem
+        readonly property bool subtreeFocused: FocusNavigation.containsFocus(sheetVol)
+        readonly property bool currentVisualFocus: subtreeFocused && (winFocus?.visualFocus ?? false)
+        property bool hadSubtreeFocus: false
+        property bool hadSubtreeVisualFocus: false
+
+        hostCyclesFocus: true
+        insetColor: Theme.chipSurfaceNested
+        focusRingColor: root.player.focusRing
+        onCycleFocusRequested: backwards => root.cycleFocus(backwards)
+        onVolumeEdited: volume => root.player.setVolume(volume)
+        onMuteToggled: root.player.toggleMute()
+        onWinFocusChanged: {
+            if (subtreeFocused) {
+                hadSubtreeFocus = true;
+                hadSubtreeVisualFocus = currentVisualFocus;
+                return;
+            }
+            if (winFocus !== null && winFocus !== root) {
+                hadSubtreeFocus = false;
+                hadSubtreeVisualFocus = false;
+            }
+        }
+        onCurrentVisualFocusChanged: {
+            if (subtreeFocused)
+                hadSubtreeVisualFocus = currentVisualFocus;
+        }
+        Component.onDestruction: {
+            if (!root.opened || !hadSubtreeFocus)
+                return;
+            root.handoffFocus(hadSubtreeVisualFocus, [backButton]);
+        }
+    }
+
     // The active row has nothing to do on click, so the selected output is reached through its volume controls.
     component ListRow: SettingsRow {
         id: listRow
 
         property var focusTargets: clickable ? [listRow] : []
+        property bool handoffPending: false
 
         paddingH: Theme.spacingL
         paddingV: Theme.spacingM
@@ -724,6 +783,17 @@ FocusScope {
         selectedContentColor: root.player.useArtAccent ? root.player.onAccentContainer : Theme.onSelectedContainer
         iconColor: active ? (root.player.useArtAccent ? root.player.onAccentContainer : Theme.accentOnSelectedContainer) : root.player.accent
         clickable: !active
+        focusPolicy: clickable || activeFocus ? Qt.StrongFocus : Qt.NoFocus
         Accessible.selected: active
+        onClickableChanged: {
+            if (clickable || !root.opened || !activeFocus)
+                return;
+            const showRing = visualFocus;
+            Qt.callLater(() => {
+                if (listRow.handoffPending || listRow.clickable || !listRow.activeFocus)
+                    return;
+                root.applyFocusTarget(showRing, [backButton]);
+            });
+        }
     }
 }

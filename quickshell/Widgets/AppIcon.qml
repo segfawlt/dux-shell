@@ -24,6 +24,7 @@ Item {
         return _lookupId ? DesktopEntries.heuristicLookup(_lookupId) : null;
     }
     readonly property string _rendererOverride: appId ? Paths.appIconRendererValue(appId, _desktopEntry) : ""
+    readonly property bool showingFallback: root._rendererOverride === "" && (image.status === Image.Error || image.source.toString() === "")
 
     implicitWidth: iconSize
     implicitHeight: iconSize
@@ -82,6 +83,6 @@ Item {
         name: root.fallbackIconName
         size: root.iconSize
         color: root.fallbackIconColor
-        visible: root._rendererOverride === "" && (image.status === Image.Error || image.source.toString() === "")
+        visible: root.showingFallback
     }
 }

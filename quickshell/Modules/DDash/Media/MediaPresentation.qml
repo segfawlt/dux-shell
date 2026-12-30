@@ -63,7 +63,7 @@ QtObject {
             repeat: source.loopSupported,
             shuffleEnabled: source.shuffle,
             loopState: source.loopState,
-            playerVolume: player.usePlayerVolume
+            playerVolume: player.usePlayerVolume || player.useStreamVolume
         };
     }
 

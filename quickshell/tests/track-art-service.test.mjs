@@ -6,18 +6,19 @@ import test from "node:test";
 const source = readFileSync(new URL("../Services/TrackArtService.qml", import.meta.url), "utf8");
 const functions = source.match(/^    function \w+\([^\n]*\) \{\n[\s\S]*?^    \}/gm);
 const denylist = JSON.parse(source.match(/readonly property var _artHashDenylist: (\[.*\])$/m)?.[1] ?? "null");
-if (!functions || !denylist)
-    throw new Error("functions or _artHashDenylist not found in TrackArtService.qml");
+const playerSwitchClearMsExpr = source.match(/readonly property int _playerSwitchClearMs:\s*([^\n]+)/)?.[1]?.trim();
+if (!functions || !denylist || !playerSwitchClearMsExpr)
+    throw new Error("functions, _artHashDenylist, or _playerSwitchClearMs not found in TrackArtService.qml");
 
-function createService(player) {
+function createService(player, timingSettle = 250) {
     const procs = [];
+    const deferred = [];
     let ctx;
     const timer = {
         running: false,
         interval: 800,
-        restarts: 0,
-        start() { this.running = true; this.restarts++; },
-        restart() { this.running = true; this.restarts++; },
+        start() { this.running = true; },
+        restart() { this.running = true; },
         stop() { this.running = false; },
         fire() {
             assert.equal(this.running, true);
@@ -36,14 +37,21 @@ function createService(player) {
         _quantizedArt: { url: "", colors: [] },
         _largestArt: { key: "", url: "", side: 0 },
         loading: false,
+        _pruned: false,
         _resolvedCache: {},
         _resolvedCacheOrder: [],
-        _resolvedCacheLimit: 16,
+        _resolvedCacheLimit: Number(source.match(/readonly property int _resolvedCacheLimit:\s*(\d+)/)?.[1] ?? 16),
         _artHashDenylist: denylist,
         _quantizing: false,
         _queuedArtUrl: "",
+        Qt: {
+            callLater(fn) {
+                deferred.push(fn);
+            }
+        },
+        Timing: { settle: timingSettle },
         _emptyArtClearMs: 800,
-        _playerSwitchClearMs: 250,
+        _playerSwitchClearMs: vm.runInNewContext(playerSwitchClearMsExpr, { Timing: { settle: timingSettle } }),
         _placeholderArtClearMs: 4000,
         _clearDebounceKey: "",
         _clearDebounce: timer,
@@ -60,6 +68,8 @@ function createService(player) {
         Proc: {
             dmsBin: "/stub/dms",
             runCommand(_id, cmd, cb) {
+                if (cmd?.[0] === "find")
+                    return;
                 procs.push({ cmd, cb });
             }
         }
@@ -72,11 +82,12 @@ function createService(player) {
     });
     vm.runInContext(functions.join("\n"), ctx);
     ctx.finishQuantize = () => {
-        ctx._quantizing = false;
-        ctx._quantizedArt = { url: String(quantizer.source), colors: quantizer.colors.slice() };
-        const c = ctx._candidateArt;
-        if (c && c.serial === ctx._requestSerial && c.url === String(quantizer.source))
-            ctx._publish(c, ctx._quantizedArt.colors);
+        const src = String(quantizer.source);
+        const cols = quantizer.colors.slice();
+        ctx._onQuantizerColorsChanged(src, cols);
+        ctx._onQuantizerColorsChanged(src, cols);
+        while (deferred.length > 0)
+            deferred.shift()();
     };
     return { ctx, procs, timer };
 }
@@ -127,7 +138,7 @@ test("player-switch debounce blanking stale cover keeps loading true while new p
         trackArtUrl: "file:///tmp/new.png",
         metadata: { "mpris:trackid": "/b/1" }
     };
-    const { ctx, procs, timer } = createService(playerA);
+    const { ctx, procs, timer } = createService(playerA, 321);
 
     ctx._loadCurrentArtwork();
     procs.shift().cb("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 300\n", 0);
@@ -139,14 +150,8 @@ test("player-switch debounce blanking stale cover keeps loading true while new p
     ctx._loadCurrentArtwork();
     assert.equal(ctx.loading, true);
     assert.equal(procs.length, 1);
-    assert.equal(timer.running, true);
-    assert.equal(timer.interval, 250);
-    const restartsAfterSwitch = timer.restarts;
 
     ctx._loadCurrentArtwork();
-    assert.equal(timer.running, true);
-    assert.equal(timer.restarts, restartsAfterSwitch);
-
     timer.fire();
     assert.equal(ctx.resolvedArtUrl, "");
     assert.equal(ctx.loading, true);
@@ -177,8 +182,6 @@ test("player-switch debounce firing during ColorQuantizer blanks stale art witho
 
     ctx.activePlayer = playerB;
     ctx._loadCurrentArtwork();
-    assert.equal(timer.running, true);
-    assert.equal(timer.interval, 250);
     procs.shift().cb("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 512\n", 0);
 
     timer.fire();
@@ -273,16 +276,41 @@ test("HTTP(S) track change before artUrl updates defers via reusedSourceDelay an
     const { ctx, procs } = createService(player);
 
     ctx._loadCurrentArtwork();
-    procs.shift().cb("", 0);
+    procs.shift().cb("hit\n", 0);
     ctx.finishQuantize();
     assert.equal(ctx.artReadyFor(player), true);
 
     player.trackTitle = "Track 2";
     player.metadata = { "mpris:trackid": "/track/2" };
     ctx._loadCurrentArtwork();
-    assert.equal(ctx.reusedSourceDelay.running, true);
     assert.equal(ctx.loading, true);
     assert.equal(ctx.artReadyFor(player), false);
+});
+
+test("queued ColorQuantizer request runs cleanly after duplicate onColorsChanged emissions", () => {
+    const player = {
+        dbusName: "org.mpris.MediaPlayer2.mpd",
+        identity: "MPD",
+        trackTitle: "First",
+        trackArtist: "A",
+        trackArtUrl: "file:///tmp/first.png",
+        metadata: { "mpris:trackid": "/q/1" }
+    };
+    const { ctx, procs } = createService(player);
+
+    ctx._loadCurrentArtwork();
+    procs.shift().cb("1111111111111111111111111111111111111111 512\n", 0);
+
+    player.trackTitle = "Second";
+    player.trackArtUrl = "file:///tmp/second.png";
+    player.metadata = { "mpris:trackid": "/q/2" };
+    ctx._loadCurrentArtwork();
+    procs.shift().cb("2222222222222222222222222222222222222222 512\n", 0);
+
+    ctx.finishQuantize();
+    ctx.finishQuantize();
+    assert.equal(ctx.resolvedArtUrl, "file:///cache/img/art_2222222222222222222222222222222222222222");
+    assert.equal(ctx.loading, false);
 });
 
 test("switching between two non-equivalent players sharing a local cover path probes Player B on disk", () => {

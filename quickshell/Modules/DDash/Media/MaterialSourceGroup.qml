@@ -40,7 +40,7 @@ Row {
         panelId: "volume"
         iconName: root.player.getVolumeIcon()
         enabled: root.player.volumeAvailable
-        tooltipText: ((root.player.streamFocused || root.player.usePlayerVolume) ? I18n.tr("Media volume") : I18n.tr("Volume")) + ": " + Math.round(root.player.currentVolume * 100) + "%"
+        tooltipText: (root.player.hasDedicatedVolume ? I18n.tr("Media volume") : I18n.tr("Volume")) + ": " + Math.round(root.player.currentVolume * 100) + "%"
 
         MediaVolumeWheel {
             player: root.player

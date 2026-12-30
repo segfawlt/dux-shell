@@ -189,23 +189,25 @@ Singleton {
             _quantize(_queuedArtUrl);
     }
 
+    function _onQuantizerColorsChanged(sourceUrl, rawColors) {
+        _quantizing = false;
+        _quantizedArt = {
+            url: sourceUrl,
+            colors: Array.from(rawColors)
+        };
+        const candidate = _candidateArt;
+        if (candidate && candidate.serial === _requestSerial && candidate.url === sourceUrl)
+            _publish(candidate, _quantizedArt.colors);
+        // colorsChanged fires twice per run; start the queued source after both have seen this one.
+        if (_queuedArtUrl !== "")
+            Qt.callLater(_startQueued);
+    }
+
     ColorQuantizer {
         id: quantizer
         depth: 4
         rescaleSize: 64
-        onColorsChanged: {
-            root._quantizing = false;
-            root._quantizedArt = {
-                url: source.toString(),
-                colors: Array.from(colors)
-            };
-            const candidate = root._candidateArt;
-            if (candidate && candidate.serial === root._requestSerial && candidate.url === source.toString())
-                root._publish(candidate, root._quantizedArt.colors);
-            // colorsChanged fires twice per run; start the queued source after both have seen this one.
-            if (root._queuedArtUrl !== "")
-                Qt.callLater(root._startQueued);
-        }
+        onColorsChanged: root._onQuantizerColorsChanged(source.toString(), colors)
     }
 
     // Chrome can attach the previous track's late, smaller cover to the new track.
@@ -361,7 +363,7 @@ Singleton {
     }
 
     readonly property int _emptyArtClearMs: 800
-    readonly property int _playerSwitchClearMs: 250
+    readonly property int _playerSwitchClearMs: Timing.settle
     readonly property int _placeholderArtClearMs: 4000
     property string _clearDebounceKey: ""
 

@@ -85,6 +85,12 @@ Singleton {
         });
     }
 
+    function tabOnly(spec) {
+        return Object.assign(spec, {
+            "tabOnly": true
+        });
+    }
+
     function panelOptions(tab) {
         return [Object.assign(number("panelColumns", I18n.tr("Panel width (columns)"), DashMetrics.defaultGridColumns, DashMetrics.minimumGridColumns, DashMetrics.maximumGridColumns), {
                 "settingsOnly": true
@@ -121,7 +127,7 @@ Singleton {
                 "minW": 1,
                 "minH": 1
             },
-            "options": [choice("playerStyle", I18n.tr("Player style"), MediaOptions.defaultPlayerStyle, MediaOptions.playerStyles), choice("artStyle", I18n.tr("Artwork"), MediaOptions.defaultArtStyle, [
+            "options": [choice("playerStyle", I18n.tr("Player style"), MediaOptions.defaultPlayerStyle, MediaOptions.playerStyles), tabOnly(choice("sourceStyle", I18n.tr("Players", "Media player selection"), MediaOptions.defaultSourceStyle, MediaOptions.sourceStyles)), choice("artStyle", I18n.tr("Artwork"), MediaOptions.defaultArtStyle, [
                     {
                         "value": "cookie",
                         "text": I18n.tr("Rotating Cookie", "Album artwork shape")
@@ -536,7 +542,7 @@ Singleton {
     }
 
     function sheetOptionSpecs(id, tabScope = false) {
-        return optionSpecs(id).filter(spec => spec.settingsOnly !== true && !(tabScope && spec.cardOnly === true));
+        return optionSpecs(id).filter(spec => spec.settingsOnly !== true && !(tabScope && spec.cardOnly === true) && !(!tabScope && spec.tabOnly === true));
     }
 
     function hasOptions(id, tabScope = false) {

@@ -356,7 +356,7 @@ MediaChromeBase {
                                 enabled: root.player.volumeAvailable
                                 iconName: root.player.getVolumeIcon()
                                 iconSize: Theme.iconSizeSmall
-                                tooltipText: ((root.player.streamFocused || root.player.usePlayerVolume) ? I18n.tr("Media volume") : I18n.tr("Volume")) + ": " + Math.round(root.player.currentVolume * 100) + "%"
+                                tooltipText: (root.player.hasDedicatedVolume ? I18n.tr("Media volume") : I18n.tr("Volume")) + ": " + Math.round(root.player.currentVolume * 100) + "%"
                                 onClicked: root.player.togglePanel(panelId, volumeButton)
 
                                 DRingGauge {

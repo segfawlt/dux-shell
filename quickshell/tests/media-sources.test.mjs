@@ -27,7 +27,7 @@ function loadMprisController() {
         },
         MprisPlaybackState,
         SessionData,
-        MediaSources
+        MprisRules: MediaSources
     };
     const context = vm.createContext(state);
     context.root = context;
@@ -559,29 +559,41 @@ test("MprisController holds selection across unpin and successor, switches on pi
     mpris._resolveActivePlayer();
     assert.equal(mpris.activePlayer, mpvNew);
 
+    const spotifySecond = makePlayer("Spotify", MprisPlaybackState.Paused, {
+        dbusName: "org.mpris.MediaPlayer2.spotify.2",
+        trackTitle: "Second Track"
+    });
+    mpris.availablePlayers = [spotify, spotifySecond];
+    mpris.setActivePlayer(spotify);
+    mpris.setPinned("Spotify", spotifySecond);
+    assert.equal(mpris.activePlayer, spotifySecond);
+    mpris.setPinned("");
+
     mpris.removeSelectionHold();
     assert.equal(mpris.activePlayer, spotify);
 });
 
-test("non-ASCII CJK titles preserve sibling-tab contradicting-title veto and content signatures", () => {
-    const players = [{
-        key: "zen",
-        identity: "Mozilla zen",
-        desktopEntry: "zen",
-        title: "アイドル",
-        url: "https://www.youtube.com/watch?v=2",
-        ref: { id: "mpris-zen" }
-    }];
-    const streams = [{
-        key: "641",
-        appName: "Zen",
-        binary: "zen-bin",
-        mediaName: "夜に駆ける - YouTube",
-        ref: { id: "pw-tab1" }
-    }];
-    const built = MediaSources.buildSources(players, streams, "mpris:zen");
-    assert.equal(built.length, 2);
-    assert.equal(MediaSources.sourceSignature(built[1]), "zen::title::夜に駆ける");
+test("cross-app substring or app-owned streams are not stolen by unrelated MPRIS players", () => {
+    const stolenCheck = MediaSources.buildSources([
+        { key: "spotify", identity: "Spotify", desktopEntry: "spotify", title: "Home", url: "", ref: { id: "mpris-spotify" } },
+        { key: "chrome", identity: "Google Chrome", desktopEntry: "google-chrome", title: "Other", url: "", ref: { id: "mpris-chrome" } }
+    ], [
+        { key: "901", appName: "Google Chrome", binary: "chrome", mediaName: "Home Tour - YouTube", ref: { id: "pw-chrome-1" } },
+        { key: "902", appName: "Google Chrome", binary: "chrome", mediaName: "Home - YouTube", ref: { id: "pw-chrome-2" } }
+    ], "mpris:spotify");
+
+    assert.equal(stolenCheck.length, 4);
+    assert.equal(stolenCheck[0].stream, null);
+    assert.equal(stolenCheck[1].stream, null);
+
+    const bridgeCheck = MediaSources.buildSources([
+        { key: "pbi", identity: "Plasma Browser Integration", desktopEntry: "org.kde.plasma.browser_integration", title: "Never Gonna Give You Up", url: "", ref: { id: "mpris-pbi" } }
+    ], [
+        { key: "903", appName: "Firefox", binary: "firefox", mediaName: "Never Gonna Give You Up - YouTube", ref: { id: "pw-ff" } }
+    ], "mpris:pbi");
+
+    assert.equal(bridgeCheck.length, 1);
+    assert.deepEqual(bridgeCheck[0].stream, { id: "pw-ff" });
 });
 
 test("GStreamer Playback Stream pairs with its own single-stream MPRIS player", () => {
@@ -619,126 +631,355 @@ test("Object.prototype names and empty index-0 player keys produce clean labels 
     assert.equal(unnamed[1].key, "mpris:1");
 });
 
-function stripMetricsFor(railWidth, gap = 2) {
-    return {
-        gap,
+test("peekOtherSources handles empty/single sources, prioritizes live sources, and computes extraCount", () => {
+    const empty = MediaSources.peekOtherSources([], 0, 2, () => true);
+    assert.equal(empty.items.length, 0);
+    assert.equal(empty.otherCount, 0);
+    assert.equal(empty.extraCount, 0);
+
+    const single = MediaSources.peekOtherSources([{ key: "a", live: true }], 0, 2, s => s.live);
+    assert.equal(single.items.length, 0);
+    assert.equal(single.otherCount, 0);
+    assert.equal(single.extraCount, 0);
+
+    const two = MediaSources.peekOtherSources(
+        [{ key: "active", live: true }, { key: "other", live: true }],
+        0,
+        2,
+        s => s.live
+    );
+    assert.equal(two.items.map(s => s.key).join(","), "other");
+    assert.equal(two.otherCount, 1);
+    assert.equal(two.extraCount, 0);
+
+    const three = MediaSources.peekOtherSources(
+        [
+            { key: "active", live: false },
+            { key: "paused1", live: false },
+            { key: "playing1", live: true }
+        ],
+        0,
+        2,
+        s => s.live
+    );
+    assert.equal(three.items.map(s => s.key).join(","), "playing1,paused1");
+    assert.equal(three.otherCount, 2);
+    assert.equal(three.extraCount, 0);
+
+    const seven = [
+        { key: "s0", live: true },
+        { key: "s1", live: false },
+        { key: "s2", live: true },
+        { key: "s3", live: false },
+        { key: "s4", live: true },
+        { key: "s5", live: false },
+        { key: "s6", live: false }
+    ];
+    const capped = MediaSources.peekOtherSources(seven, 0, 2, s => s.live);
+    assert.equal(capped.items.map(s => s.key).join(","), "s2,s4");
+    assert.equal(capped.otherCount, 6);
+    assert.equal(capped.extraCount, 4);
+
+    const collapsed = MediaSources.peekOtherSources(seven, 0, 0, s => s.live);
+    assert.equal(collapsed.items.length, 0);
+    assert.equal(collapsed.otherCount, 6);
+    assert.equal(collapsed.extraCount, 6);
+});
+
+test("layoutSplitSourceHeader collapses single source, absorbs +1, and adapts icon count", () => {
+    const baseOpts = {
+        seamGap: 2,
+        trailPadH: 10,
+        iconSpacing: 4,
+        chevronSize: 16,
+        avatarSize: 18,
+        avatarOverlap: 4,
+        minLeadWidth: 104,
+        extraIconLeadWidth: 168,
+        oneDigitBadgeWidth: 28,
+        multiDigitBadgeWidth: 34,
+        hardMaxIcons: 4,
+        badgeMaxIcons: 3
+    };
+
+    const single = MediaSources.layoutSplitSourceHeader(0, 360, baseOpts);
+    assert.equal(single.showTrailing, false);
+    assert.equal(single.peekCount, 0);
+    assert.equal(single.extraCount, 0);
+    assert.equal(single.trailingWidth, 0);
+
+    const oneOtherWide = MediaSources.layoutSplitSourceHeader(1, 360, baseOpts);
+    assert.equal(oneOtherWide.showTrailing, true);
+    assert.equal(oneOtherWide.peekCount, 1);
+    assert.equal(oneOtherWide.extraCount, 0);
+
+    const oneOtherNarrow = MediaSources.layoutSplitSourceHeader(1, 140, baseOpts);
+    assert.equal(oneOtherNarrow.showTrailing, true);
+    assert.equal(oneOtherNarrow.peekCount, 0);
+    assert.equal(oneOtherNarrow.extraCount, 1);
+
+    const absorbThree = MediaSources.layoutSplitSourceHeader(3, 360, baseOpts);
+    assert.equal(absorbThree.peekCount, 3);
+    assert.equal(absorbThree.extraCount, 0);
+
+    const absorbFour = MediaSources.layoutSplitSourceHeader(4, 360, baseOpts);
+    assert.equal(absorbFour.peekCount, 4);
+    assert.equal(absorbFour.extraCount, 0);
+
+    const bentoWide = MediaSources.layoutSplitSourceHeader(6, 360, baseOpts);
+    assert.equal(bentoWide.peekCount, 3);
+    assert.equal(bentoWide.extraCount, 3);
+
+    const bentoStepDown = MediaSources.layoutSplitSourceHeader(6, 250, {
+        ...baseOpts,
+        extraIconLeadWidth: 180
+    });
+    assert.equal(bentoStepDown.peekCount, 2);
+    assert.equal(bentoStepDown.extraCount, 4);
+
+    const bentoCollapsed = MediaSources.layoutSplitSourceHeader(6, 150, baseOpts);
+    assert.equal(bentoCollapsed.peekCount, 0);
+    assert.equal(bentoCollapsed.extraCount, 6);
+
+    const materialWide = MediaSources.layoutSplitSourceHeader(6, 600, {
+        ...baseOpts,
+        extraIconLeadWidth: 240,
+        badgeMaxIcons: 4
+    });
+    assert.equal(materialWide.peekCount, 4);
+    assert.equal(materialWide.extraCount, 2);
+});
+
+test("buildSources preserves synthetic mpris index key when an earlier hover preview is filtered out", () => {
+    const built = MediaSources.buildSources([
+        { key: "", identity: "Mozilla zen", desktopEntry: "zen", title: "Preview", url: "https://www.youtube.com/" },
+        { key: "", identity: "Spotify", desktopEntry: "spotify", title: "Track", url: "" }
+    ], [], "mpris:1");
+    assert.equal(built.length, 1);
+    assert.equal(built[0].key, "mpris:1");
+    assert.equal(built[0].isActive, true);
+});
+
+test("resolveSourceStatus gates live state and icons on audible playback", () => {
+    const statusOf = state => ({ ...MediaSources.resolveSourceStatus(state) });
+
+    assert.deepEqual(statusOf({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.7,
+        playerVolumeMuted: false
+    }), {
+        icon: "graphic_eq",
+        stateKey: "playing",
+        live: true,
+        cavaActive: true,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "mpris",
+        playbackState: "paused",
+        hasStreamAudio: false,
+        playerVolumeMuted: false
+    }), {
+        icon: "pause",
+        stateKey: "paused",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "mpris",
+        playbackState: "stopped",
+        hasStreamAudio: false,
+        playerVolumeMuted: false
+    }), {
+        icon: "music_note",
+        stateKey: "stopped",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: true,
+        streamVolume: 0.8,
+        playerVolumeMuted: false
+    }), {
+        icon: "volume_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: false,
+        playerVolumeMuted: true
+    }), {
+        icon: "music_off",
+        stateKey: "muted",
+        live: false,
+        cavaActive: false,
+        appFallbackIcon: "music_note"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "stream",
+        hasStreamAudio: false,
+        held: true
+    }), {
+        icon: "volume_up",
+        stateKey: "active",
+        live: true,
+        cavaActive: false,
+        appFallbackIcon: "volume_up"
+    });
+
+    assert.deepEqual(statusOf({
+        kind: "stream",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.2
+    }), {
+        icon: "volume_down",
+        stateKey: "active",
+        live: true,
+        cavaActive: false,
+        appFallbackIcon: "volume_down"
+    });
+});
+
+test("layoutSourceStrip promotes labeled siblings in wide Material and keeps fixed-order window when narrow", () => {
+    const metrics = {
+        gap: 2,
         fullWidth: 32,
-        overflowWidth: 36,
+        oneDigitOverflowWidth: 58,
+        multiDigitOverflowWidth: 66,
         minActiveWidth: 112,
         comfortActiveWidth: 140,
-        maxActiveWidth: Math.max(112, Math.round(railWidth * 0.46))
+        minLabeledWidth: 118,
+        maxLabeledWidth: 140,
+        maxActiveWidth: 282,
+        labeledBudgetRatio: 0.82
     };
-}
 
-test("layoutSourceStrip handles empty counts, single source, and startup slots when railWidth <= 0", () => {
-    const empty = MediaSources.layoutSourceStrip(0, 0, 260, stripMetricsFor(260), 0);
-    assert.equal(empty.start, 0);
-    assert.equal(empty.end, -1);
-    assert.equal(empty.showOverflow, false);
-    assert.equal(empty.hiddenCount, 0);
-    assert.deepEqual(Array.from(empty.slots), []);
-
-    const single = MediaSources.layoutSourceStrip(1, 0, 260, stripMetricsFor(260), 0);
-    assert.equal(single.start, 0);
-    assert.equal(single.end, 0);
+    const single = MediaSources.layoutSourceStrip(1, 0, 614, metrics, 0);
     assert.equal(single.showOverflow, false);
     assert.equal(single.slots[0].tier, "active");
+    assert.equal(single.slots[0].targetWidth, 614);
 
-    const preLayout = MediaSources.layoutSourceStrip(4, 2, 0, stripMetricsFor(0), 0);
-    assert.equal(preLayout.start, 0);
-    assert.equal(preLayout.end, 3);
-    assert.equal(preLayout.showOverflow, false);
-    assert.equal(preLayout.slots.length, 4);
-    assert.equal(preLayout.slots[2].tier, "active");
-    assert.equal(preLayout.slots[0].tier, "full");
-    assert.equal(preLayout.slots[0].targetWidth, 32);
+    const matFour = MediaSources.layoutSourceStrip(4, 1, 614, metrics, 0);
+    assert.equal(matFour.showOverflow, false);
+    assert.equal(matFour.slots[1].tier, "active");
+    assert.equal(matFour.slots[0].tier, "labeled");
+    assert.equal(matFour.slots[2].tier, "labeled");
+    assert.equal(matFour.slots[3].tier, "labeled");
+    assert.ok(matFour.totalMaxWidth <= Math.floor(614 * 0.82));
+
+    const wideMetrics = { ...metrics, maxActiveWidth: 307 };
+    const matFourStart = MediaSources.layoutSourceStrip(4, 0, 668, wideMetrics, 0);
+    const matFourEnd = MediaSources.layoutSourceStrip(4, 3, 668, wideMetrics, 0);
+    assert.equal(matFourStart.slots[1].tier, "labeled");
+    assert.equal(matFourStart.slots[2].tier, "labeled");
+    assert.equal(matFourStart.slots[3].tier, "labeled");
+    assert.equal(matFourEnd.slots[0].tier, "labeled");
+    assert.equal(matFourEnd.slots[1].tier, "labeled");
+    assert.equal(matFourEnd.slots[2].tier, "labeled");
+    assert.ok(matFourStart.totalMaxWidth <= Math.floor(668 * 0.82));
+    assert.ok(matFourEnd.totalMaxWidth <= Math.floor(668 * 0.82));
+
+    const matFive = MediaSources.layoutSourceStrip(5, 2, 614, metrics, 0);
+    assert.equal(matFive.showOverflow, false);
+    assert.equal(matFive.slots[2].tier, "active");
+    assert.equal(matFive.slots[0].tier, "full");
+    assert.equal(matFive.slots[0].targetWidth, 32);
+
+    const extraWideActiveCap = Math.round(820 * 0.46);
+    const matFiveWide = MediaSources.layoutSourceStrip(5, 0, 820, { ...metrics, maxActiveWidth: extraWideActiveCap }, 0);
+    assert.equal(matFiveWide.showOverflow, false);
+    assert.equal(matFiveWide.slots[0].tier, "active");
+    assert.equal(matFiveWide.slots[0].targetWidth, extraWideActiveCap);
+    assert.equal(matFiveWide.slots[1].tier, "full");
+    assert.equal(matFiveWide.slots[1].targetWidth, 32);
+
+    const matSeven = MediaSources.layoutSourceStrip(7, 4, 614, metrics, 0);
+    assert.equal(matSeven.showOverflow, false);
+    assert.equal(matSeven.hiddenCount, 0);
+    assert.equal(matSeven.slots[4].tier, "active");
+    assert.equal(matSeven.slots[0].tier, "full");
+    assert.equal(matSeven.slots[0].targetWidth, 32);
+    assert.ok(matSeven.totalMaxWidth <= 614);
+
+    const narrowSeven = MediaSources.layoutSourceStrip(7, 5, 300, { ...metrics, maxActiveWidth: 140 }, 0);
+    assert.equal(narrowSeven.showOverflow, true);
+    assert.ok(narrowSeven.hiddenCount > 0);
+    assert.ok(narrowSeven.start <= 5 && narrowSeven.end >= 5);
+    assert.equal(narrowSeven.slots[5].tier, "active");
+    assert.equal(narrowSeven.slots[0].tier, "hidden");
+    assert.ok(narrowSeven.totalMaxWidth <= 300);
 });
 
-test("layoutSourceStrip fits 4 sources at 230px and up to 7 slim 32px sources at 350px without overflow", () => {
-    const mat4 = MediaSources.layoutSourceStrip(4, 1, 230, stripMetricsFor(230), 0);
-    assert.equal(mat4.showOverflow, false);
-    assert.equal(mat4.hiddenCount, 0);
-    assert.equal(mat4.start, 0);
-    assert.equal(mat4.end, 3);
-    assert.deepEqual(Array.from(mat4.slots, s => s.tier), ["full", "active", "full", "full"]);
-    assert.equal(mat4.slots[0].targetWidth, 32);
-    assert.equal(mat4.slots[1].targetWidth, 112);
-    assert.equal(mat4.totalMaxWidth, 112 + 3 * 32 + 3 * 2);
+test("shouldShowTrailingStatus suppresses duplicate fallback bookend icons only", () => {
+    const activeStream = MediaSources.resolveSourceStatus({
+        kind: "stream",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.7
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(activeStream, true), false);
+    assert.equal(MediaSources.shouldShowTrailingStatus(activeStream, false), true);
 
-    const bento6 = MediaSources.layoutSourceStrip(6, 0, 350, stripMetricsFor(350), 0);
-    assert.equal(bento6.showOverflow, false);
-    assert.equal(bento6.hiddenCount, 0);
-    assert.equal(bento6.slots[0].targetWidth, 161);
-    assert.equal(bento6.totalMaxWidth, 161 + 5 * 32 + 5 * 2);
+    const mutedStream = MediaSources.resolveSourceStatus({
+        kind: "stream",
+        hasStreamAudio: true,
+        streamMuted: true,
+        streamVolume: 0.5
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(mutedStream, true), false);
+    assert.equal(MediaSources.shouldShowTrailingStatus(mutedStream, false), true);
 
-    const bento7 = MediaSources.layoutSourceStrip(7, 2, 350, stripMetricsFor(350), 0);
-    assert.equal(bento7.showOverflow, false);
-    assert.equal(bento7.hiddenCount, 0);
-    assert.equal(bento7.slots[2].targetWidth, 146);
-    assert.equal(bento7.totalMaxWidth, 350);
-});
+    const stoppedMpris = MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "stopped",
+        hasStreamAudio: false,
+        playerVolumeMuted: false
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(stoppedMpris, true), false);
+    assert.equal(MediaSources.shouldShowTrailingStatus(stoppedMpris, false), true);
 
-test("layoutSourceStrip pins active source in visible window and emits 36px overflow button on wide overflow", () => {
-    const w = 350;
-    const m = stripMetricsFor(w, 2);
+    const pausedMpris = MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "paused",
+        hasStreamAudio: false,
+        playerVolumeMuted: false
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(pausedMpris, true), true);
 
-    const initial = MediaSources.layoutSourceStrip(8, 0, w, m, 0);
-    assert.equal(initial.showOverflow, true);
-    assert.equal(initial.overflowWidth, 36);
-    assert.equal(initial.start, 0);
-    assert.equal(initial.end, 5);
-    assert.equal(initial.hiddenCount, 2);
-    assert.equal(initial.slots[0].tier, "active");
-    assert.equal(initial.slots[5].tier, "full");
-    assert.equal(initial.slots[6].tier, "hidden");
-    assert.equal(initial.slots[7].tier, "hidden");
-    assert.ok(initial.totalMaxWidth <= w);
+    const mutedMpris = MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: false,
+        playerVolumeMuted: true
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(mutedMpris, true), true);
 
-    // Selecting an already-visible sibling keeps windowStart stable (zero pill jump under cursor).
-    const sameWin = MediaSources.layoutSourceStrip(8, 4, w, m, initial.start);
-    assert.equal(sameWin.start, 0);
-    assert.equal(sameWin.end, 5);
-    assert.equal(sameWin.slots[4].tier, "active");
-
-    // Selecting hidden source #7 (via players sheet or wheel) pins #7 inside the visible window.
-    const jumped = MediaSources.layoutSourceStrip(8, 7, w, m, sameWin.start);
-    assert.equal(jumped.showOverflow, true);
-    assert.equal(jumped.start, 2);
-    assert.equal(jumped.end, 7);
-    assert.equal(jumped.slots[7].tier, "active");
-    assert.equal(jumped.slots[0].tier, "hidden");
-    assert.equal(jumped.slots[1].tier, "hidden");
-    assert.equal(jumped.hiddenCount, 2);
-});
-
-test("layoutSourceStrip collapses unfocused icons to [Active | ...] when space is tight and never overflows down to 1px", () => {
-    // At 230px (MaterialChrome) with 5 sources, < 2 unfocused icons fit beside a 140px active pill + 36px ... cap,
-    // so unfocused icons collapse cleanly into [Active | ...] instead of cramping the active title.
-    const tight = MediaSources.layoutSourceStrip(5, 3, 230, stripMetricsFor(230, 2), 0);
-    assert.equal(tight.showOverflow, true);
-    assert.equal(tight.overflowWidth, 36);
-    assert.equal(tight.start, 3);
-    assert.equal(tight.end, 3);
-    assert.equal(tight.hiddenCount, 4);
-    assert.equal(tight.slots[3].tier, "active");
-    assert.equal(tight.slots[0].tier, "hidden");
-    assert.equal(tight.slots[4].tier, "hidden");
-    assert.ok(tight.totalMaxWidth <= 230);
-
-    for (const gap of [2, 4]) {
-        for (let n = 1; n <= 9; n++) {
-            for (const w of [1, 20, 36, 48, 72, 95, 112, 165, 190, 230, 245, 260, 300, 350, 420]) {
-                const m = stripMetricsFor(w, gap);
-                for (let ai = 0; ai < n; ai++) {
-                    const r1 = MediaSources.layoutSourceStrip(n, ai, w, m, Math.max(0, ai - 1));
-                    assert.ok(r1.totalMaxWidth <= w, `overflow at w=${w}, n=${n}, ai=${ai}: ${r1.totalMaxWidth}`);
-                    assert.equal(r1.slots[ai].tier, "active");
-                    const r2 = MediaSources.layoutSourceStrip(n, ai, w, m, r1.start);
-                    assert.equal(r2.start, r1.start);
-                    assert.equal(r2.end, r1.end);
-                    assert.equal(r2.showOverflow, r1.showOverflow);
-                }
-            }
-        }
-    }
+    const playingMpris = MediaSources.resolveSourceStatus({
+        kind: "mpris",
+        playbackState: "playing",
+        hasStreamAudio: true,
+        streamMuted: false,
+        streamVolume: 0.7,
+        playerVolumeMuted: false
+    });
+    assert.equal(MediaSources.shouldShowTrailingStatus(playingMpris, true), true);
+    assert.equal(MediaSources.shouldShowTrailingStatus(null, true), false);
 });

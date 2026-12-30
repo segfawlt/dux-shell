@@ -20,6 +20,7 @@ Item {
     property string entryId: "media"
     readonly property var options: DashRegistry.resolvedOptions(entryId)
     readonly property string playerStyle: options?.playerStyle ?? MediaOptions.defaultPlayerStyle
+    readonly property string sourceStyle: options?.sourceStyle ?? MediaOptions.defaultSourceStyle
     readonly property bool lyricsEnabled: (options?.lyrics ?? MediaOptions.defaults.lyrics) && DMSService.capabilities.includes("lyrics")
     readonly property bool smoothLyrics: options?.smoothLyrics ?? MediaOptions.defaults.smoothLyrics
     property bool lyricsOpen: false
@@ -39,7 +40,7 @@ Item {
     readonly property bool blocksTabNavigation: panel !== ""
     property bool isSeeking: false
     property bool seekSettling: false
-    property real previousVolume: 0.0
+    property var previousVolumes: ({})
 
     readonly property Item focusTarget: mediaChrome.item?.focusTarget ?? null
     readonly property Item previousFocusTarget: mediaChrome.item?.previousFocusTarget ?? null
@@ -78,7 +79,8 @@ Item {
     property var mediaSources: []
     readonly property var focusedStreamEntry: {
         if (focusedStreamKey !== "")
-            return mediaSources.find(s => s.kind === "stream" && s.key === focusedStreamKey) ?? null;
+            return mediaSources.find(s => s.kind === "stream" && s.key === focusedStreamKey)
+                ?? (focusedStreamSig !== "" ? (mediaSources.find(s => s.kind === "stream" && !!s.stream && MediaSources.sourceSignature(s) === focusedStreamSig) ?? null) : null);
         if (!activePlayer)
             return mediaSources.find(s => s.kind === "stream" && s.isActive && !!s.stream)
                 ?? mediaSources.find(s => s.kind === "stream" && !!s.stream)
@@ -88,11 +90,10 @@ Item {
     readonly property var effectiveStream: focusedStreamEntry?.stream ?? null
     readonly property bool streamFocused: !!focusedStreamEntry
     readonly property string activeSourceKey: focusedStreamEntry ? focusedStreamEntry.key : MediaSources.mprisKey(activePlayer)
-    readonly property int liveSourceCount: (mediaSources || []).filter(s => s.kind === "mpris" ? s.player?.playbackState === MprisPlaybackState.Playing : (!!s.stream && !AudioService.isSilent(s.stream))).length
     readonly property int focusedSourceIndex: MediaSources.activeSourceIndex(mediaSources || [], activeSourceKey)
     readonly property var focusedSourceEntry: focusedSourceIndex >= 0 ? ((mediaSources || [])[focusedSourceIndex] ?? null) : null
-    readonly property bool focusedSourceLive: !!focusedSourceEntry && (focusedSourceEntry.kind === "mpris" ? focusedSourceEntry.player?.playbackState === MprisPlaybackState.Playing : (!!focusedSourceEntry.stream && !AudioService.isSilent(focusedSourceEntry.stream)))
-    readonly property int otherLiveCount: Math.max(0, liveSourceCount - (focusedSourceLive ? 1 : 0))
+    readonly property int silenceableOtherCount: (mediaSources || []).filter(s => s.key !== activeSourceKey && canSilenceSource(s)).length
+    readonly property bool hasSilenceableOthers: silenceableOtherCount > 0 && (silenceableOtherCount >= 2 || isSourceLive(focusedSourceEntry))
 
     readonly property bool useArtAccent: !streamFocused && MediaAccentService.artAccent
     readonly property color accent: useArtAccent ? MediaAccentService.accent : Theme.primary
@@ -110,12 +111,17 @@ Item {
         : MediaAccentService.contrastTo(Theme.tertiary, Theme.onSurface, Theme.withAlpha(Theme.cardSurface, 1), 4.5)
     readonly property color focusRing: useArtAccent ? MediaAccentService.focusRing : Theme.focusRingColor
 
-    readonly property bool volumeAvailable: streamFocused ? !!effectiveStream?.audio : !!((activePlayer && activePlayer.volumeSupported && !__isChromeBrowser) || (AudioService.sink && AudioService.sink.audio))
     readonly property bool usePlayerVolume: !streamFocused && !!(activePlayer && activePlayer.volumeSupported && !__isChromeBrowser)
-    readonly property real reportedVolume: streamFocused ? AudioService.getNodeVolume(effectiveStream) : (usePlayerVolume ? activePlayer.volume : AudioService.getNodeVolume(AudioService.sink))
+    readonly property var activePairedStream: (!streamFocused && focusedSourceEntry?.kind === "mpris") ? (focusedSourceEntry.stream ?? null) : null
+    readonly property bool pairedStreamSilent: !!activePairedStream?.audio && AudioService.isSilent(activePairedStream)
+    readonly property var volumeStream: streamFocused ? effectiveStream : (!usePlayerVolume && activePairedStream?.audio ? activePairedStream : null)
+    readonly property bool useStreamVolume: !!volumeStream?.audio
+    readonly property bool hasDedicatedVolume: streamFocused || usePlayerVolume || useStreamVolume
+    readonly property bool volumeAvailable: streamFocused ? !!effectiveStream?.audio : !!(usePlayerVolume || useStreamVolume || (AudioService.sink && AudioService.sink.audio))
+    readonly property real reportedVolume: useStreamVolume ? AudioService.getNodeVolume(volumeStream) : (usePlayerVolume ? activePlayer.volume : AudioService.getNodeVolume(AudioService.sink))
     readonly property real currentVolume: pendingVolume >= 0 ? pendingVolume : reportedVolume
-    readonly property real maxVolumePercent: streamFocused ? AudioService.getMaxVolumePercent(effectiveStream) : (usePlayerVolume ? 100 : AudioService.sinkMaxVolume)
-    readonly property bool volumeMuted: streamFocused ? (!effectiveStream || AudioService.isSilent(effectiveStream)) : (usePlayerVolume ? currentVolume === 0 : AudioService.sinkSilent)
+    readonly property real maxVolumePercent: useStreamVolume ? AudioService.getMaxVolumePercent(volumeStream) : (usePlayerVolume ? 100 : AudioService.sinkMaxVolume)
+    readonly property bool volumeMuted: streamFocused ? (!effectiveStream || AudioService.isSilent(effectiveStream)) : (useStreamVolume ? AudioService.isSilent(volumeStream) : (usePlayerVolume ? (currentVolume === 0 || pairedStreamSilent) : AudioService.sinkSilent))
 
     // MPRIS volume round-trips through the player, so successive steps would each read a stale
     // activePlayer.volume and collapse into one. Drive them from the value we last asked for.
@@ -127,6 +133,7 @@ Item {
     }
 
     onUsePlayerVolumeChanged: clearPendingVolume()
+    onUseStreamVolumeChanged: clearPendingVolume()
     onActivePlayerChanged: {
         clearPendingVolume();
         if (activePlayer && !streamFocused)
@@ -141,23 +148,22 @@ Item {
         if (activePlayer)
             restoreLyrics();
     }
-    onActiveSourceKeyChanged: {
-        previousVolume = 0;
-        clearPendingVolume();
-    }
+    onActiveSourceKeyChanged: clearPendingVolume()
 
     implicitWidth: DashMetrics.contentWidthFor(SettingsData.showWeekNumber, DashMetrics.panelColumnsFor(entryId))
     implicitHeight: mediaChrome.item?.implicitHeight ?? DashMetrics.tabMinHeight
 
     onPlayerStyleChanged: {
+        const hadStream = streamFocused;
         panel = "";
+        lyricsOpen = false;
         focusedStreamKey = "";
         focusedStreamSig = "";
-        lyricsOpen = false;
         isSeeking = false;
         seekSettling = false;
         seekGraceTimer.stop();
-        restoreLyrics();
+        if (!hadStream)
+            restoreLyrics();
     }
 
     onIsSeekingChanged: {
@@ -321,29 +327,32 @@ Item {
         const prevEffectiveStream = effectiveStream;
         const ordered = MediaSources.stabilizeSourceOrder(builtSources, railCache.orderRecords);
         railCache.orderRecords = ordered.map(entry => MediaSources.orderRecord(entry));
-        let promotedPlayer = null;
+        pruneSavedVolumes(ordered);
+        let streamKeyChanged = false;
         if (focusedStreamKey !== "" && !ordered.some(s => s.kind === "stream" && s.key === focusedStreamKey)) {
             const remapped = focusedStreamSig !== ""
                 ? ordered.find(s => s.kind === "stream" && !!s.stream && MediaSources.sourceSignature(s) === focusedStreamSig)
                 : null;
             if (remapped) {
+                streamKeyChanged = true;
+                mediaSources = ordered;
                 focusedStreamKey = remapped.key;
             } else {
                 const promoted = ordered.find(s => s.kind === "mpris" && s.player && (
                     (prevEffectiveStream !== null && s.stream === prevEffectiveStream)
                     || (focusedStreamSig !== "" && MediaSources.sourceSignature(s) === focusedStreamSig)
                 ));
+                streamKeyChanged = true;
+                if (promoted)
+                    MprisController.setActivePlayer(promoted.player);
+                else if (ordered.length === 0)
+                    mediaSources = [];
                 focusedStreamKey = "";
                 focusedStreamSig = "";
-                if (promoted)
-                    promotedPlayer = promoted.player;
             }
         }
-        mediaSources = ordered;
-        if (promotedPlayer) {
-            MprisController.setActivePlayer(promotedPlayer);
-            restoreLyrics();
-        }
+        if (!streamKeyChanged)
+            mediaSources = ordered;
     }
 
     function noteSeek() {
@@ -394,7 +403,7 @@ Item {
         panel = "";
         focusedStreamKey = "";
         focusedStreamSig = "";
-        previousVolume = 0;
+        previousVolumes = ({});
         seekSettling = false;
         seekGraceTimer.stop();
         railCache.heldStreams = [];
@@ -446,13 +455,110 @@ Item {
         }
         if (source.kind === "stream" && source.stream?.audio) {
             SessionData.suppressOSDTemporarily();
-            if (!source.stream.audio.muted && AudioService.getNodeVolume(source.stream) === 0) {
-                const restore = source.key === activeSourceKey && root.previousVolume > 0 ? root.previousVolume : 0.5;
+            const vol = AudioService.getNodeVolume(source.stream);
+            if (vol === 0) {
+                const saved = savedVolumeFor(source.key);
+                const restore = saved > 0 ? saved : 0.5;
                 AudioService.setNodeVolume(source.stream, restore);
+                source.stream.audio.muted = false;
                 return;
             }
+            if (!source.stream.audio.muted)
+                saveVolumeFor(source.key, vol);
             source.stream.audio.muted = !source.stream.audio.muted;
         }
+    }
+
+    function entryStatus(entry) {
+        if (!entry) {
+            const p = activePlayer ?? null;
+            if (p && !streamFocused) {
+                const pb = p.playbackState === MprisPlaybackState.Playing
+                    ? "playing"
+                    : (p.playbackState === MprisPlaybackState.Paused ? "paused" : "stopped");
+                return MediaSources.resolveSourceStatus({
+                    kind: "mpris",
+                    playbackState: pb,
+                    hasStreamAudio: false,
+                    streamMuted: false,
+                    streamVolume: 0,
+                    held: false,
+                    playerVolumeMuted: usePlayerVolume && !(currentVolume > 0)
+                });
+            }
+            if (streamFocused) {
+                return MediaSources.resolveSourceStatus({
+                    kind: "stream",
+                    playbackState: "stopped",
+                    hasStreamAudio: !!effectiveStream?.audio,
+                    streamMuted: volumeMuted,
+                    streamVolume: currentVolume,
+                    held: false,
+                    playerVolumeMuted: false
+                });
+            }
+            return MediaSources.resolveSourceStatus(null);
+        }
+        const entryIsMpris = entry.kind === "mpris" && !!entry.player;
+        const stream = entry.stream ?? null;
+        const audio = stream?.audio ?? null;
+        const hasStreamAudio = !!audio;
+        const streamMuted = hasStreamAudio && !!audio.muted;
+        const streamVolume = hasStreamAudio ? AudioService.getNodeVolume(stream) : 0;
+        if (entryIsMpris) {
+            const p = entry.player;
+            const pb = p.playbackState === MprisPlaybackState.Playing
+                ? "playing"
+                : (p.playbackState === MprisPlaybackState.Paused ? "paused" : "stopped");
+            const id = String(p.identity ?? "").toLowerCase();
+            const isChrome = id.includes("chrome") || id.includes("chromium");
+            const isActPlayer = !streamFocused && p === activePlayer;
+            const playerVolSupported = isActPlayer ? usePlayerVolume : (!!p.volumeSupported && !isChrome);
+            const playerVol = isActPlayer ? currentVolume : (p.volume ?? 1);
+            const playerVolumeMuted = playerVolSupported && !(playerVol > 0);
+            return MediaSources.resolveSourceStatus({
+                kind: "mpris",
+                playbackState: pb,
+                hasStreamAudio: hasStreamAudio,
+                streamMuted: streamMuted,
+                streamVolume: streamVolume,
+                held: false,
+                playerVolumeMuted: playerVolumeMuted
+            });
+        }
+        return MediaSources.resolveSourceStatus({
+            kind: "stream",
+            playbackState: "stopped",
+            hasStreamAudio: hasStreamAudio,
+            streamMuted: streamMuted,
+            streamVolume: streamVolume,
+            held: !!entry.held,
+            playerVolumeMuted: false
+        });
+    }
+
+    function isSourceLive(entry) {
+        return entryStatus(entry).live;
+    }
+
+    function sourceStateLabel(stateKey) {
+        if (stateKey === "playing")
+            return I18n.tr("Playing", "Audio output currently playing media");
+        if (stateKey === "paused")
+            return I18n.tr("Paused");
+        if (stateKey === "muted")
+            return I18n.tr("Muted");
+        if (stateKey === "active")
+            return I18n.tr("Active", "Unmuted audio stream status");
+        return I18n.tr("Stopped");
+    }
+
+    function canSilenceSource(entry) {
+        if (!entry || !isSourceLive(entry))
+            return false;
+        if (entry.kind === "mpris")
+            return !!(entry.player?.canPause || entry.player?.canTogglePlaying || (entry.stream?.audio && !AudioService.isSilent(entry.stream)));
+        return !!(entry.stream?.audio && !AudioService.isSilent(entry.stream));
     }
 
     function pauseOtherSources() {
@@ -460,26 +566,23 @@ Item {
         let suppressed = false;
         for (let i = 0; i < list.length; i++) {
             const entry = list[i];
-            if (!entry || entry.key === activeSourceKey)
+            if (!entry || entry.key === activeSourceKey || !canSilenceSource(entry))
                 continue;
-            if (entry.kind === "mpris" && entry.player?.playbackState === MprisPlaybackState.Playing && (entry.player.canPause || entry.player.canTogglePlaying)) {
-                if (!suppressed) {
-                    SessionData.suppressOSDTemporarily();
-                    suppressed = true;
-                }
-                if (entry.player.canPause)
+            if (!suppressed) {
+                SessionData.suppressOSDTemporarily();
+                suppressed = true;
+            }
+            if (entry.kind === "mpris") {
+                if (entry.player?.canPause)
                     entry.player.pause();
-                else
+                else if (entry.player?.canTogglePlaying)
                     entry.player.togglePlaying();
+                else if (entry.stream?.audio)
+                    entry.stream.audio.muted = true;
                 continue;
             }
-            if (entry.kind === "stream" && entry.stream?.audio && !AudioService.isSilent(entry.stream)) {
-                if (!suppressed) {
-                    SessionData.suppressOSDTemporarily();
-                    suppressed = true;
-                }
+            if (entry.stream?.audio)
                 entry.stream.audio.muted = true;
-            }
         }
     }
 
@@ -537,11 +640,39 @@ Item {
     function getVolumeIcon() {
         if (!volumeAvailable)
             return "volume_off";
-        if (streamFocused)
-            return AudioService.volumeIconName(effectiveStream);
+        if (useStreamVolume)
+            return AudioService.volumeIconName(volumeStream);
         if (usePlayerVolume)
-            return currentVolume === 0 ? "music_off" : "music_note";
+            return volumeMuted ? "music_off" : "music_note";
         return AudioService.sinkVolumeIconName;
+    }
+
+    function savedVolumeFor(key) {
+        if (!key)
+            return 0;
+        return previousVolumes[key] ?? 0;
+    }
+
+    function saveVolumeFor(key, vol) {
+        if (!key || !(vol > 0))
+            return;
+        const next = Object.assign({}, previousVolumes);
+        next[key] = vol;
+        previousVolumes = next;
+    }
+
+    function pruneSavedVolumes(entries) {
+        const keys = Object.keys(previousVolumes || {});
+        if (keys.length === 0)
+            return;
+        const valid = {};
+        for (let i = 0; i < (entries || []).length; i++) {
+            const k = entries[i]?.key;
+            if (k && previousVolumes[k] > 0)
+                valid[k] = previousVolumes[k];
+        }
+        if (Object.keys(valid).length !== keys.length)
+            previousVolumes = valid;
     }
 
     function clearPendingVolume() {
@@ -554,16 +685,21 @@ Item {
             return;
         const clamped = Math.min(maxVolumePercent / 100, Math.max(0, ratio));
         SessionData.suppressOSDTemporarily();
-        if (streamFocused) {
-            AudioService.setNodeVolume(effectiveStream, clamped);
-            if (clamped > 0 && effectiveStream.audio)
-                effectiveStream.audio.muted = false;
+        if (useStreamVolume) {
+            AudioService.setNodeVolume(volumeStream, clamped);
+            if (clamped > 0 && volumeStream.audio)
+                volumeStream.audio.muted = false;
             return;
         }
         if (usePlayerVolume) {
             pendingVolume = clamped;
             pendingVolumeTimer.restart();
             activePlayer.volume = clamped;
+            if (clamped > 0 && activePairedStream?.audio) {
+                activePairedStream.audio.muted = false;
+                if (AudioService.getNodeVolume(activePairedStream) <= 0)
+                    AudioService.setNodeVolume(activePairedStream, 1.0);
+            }
             return;
         }
         const audio = AudioService.sink?.audio;
@@ -581,17 +717,18 @@ Item {
     function toggleMute() {
         if (!volumeAvailable)
             return;
-        if (streamFocused) {
-            if (!effectiveStream?.audio)
+        if (useStreamVolume) {
+            if (!volumeStream?.audio)
                 return;
             SessionData.suppressOSDTemporarily();
-            if (!effectiveStream.audio.muted && currentVolume === 0) {
-                setVolume(root.previousVolume > 0 ? root.previousVolume : 0.5);
+            if (currentVolume === 0) {
+                const saved = savedVolumeFor(activeSourceKey);
+                setVolume(saved > 0 ? saved : 0.5);
                 return;
             }
-            if (!effectiveStream.audio.muted && currentVolume > 0)
-                root.previousVolume = currentVolume;
-            effectiveStream.audio.muted = !effectiveStream.audio.muted;
+            if (!volumeStream.audio.muted && currentVolume > 0)
+                saveVolumeFor(activeSourceKey, currentVolume);
+            volumeStream.audio.muted = !volumeStream.audio.muted;
             return;
         }
         if (!usePlayerVolume) {
@@ -599,12 +736,20 @@ Item {
             AudioService.sink.audio.muted = !AudioService.sink.audio.muted;
             return;
         }
+        if (pairedStreamSilent && currentVolume > 0) {
+            SessionData.suppressOSDTemporarily();
+            activePairedStream.audio.muted = false;
+            if (AudioService.getNodeVolume(activePairedStream) <= 0)
+                AudioService.setNodeVolume(activePairedStream, 1.0);
+            return;
+        }
         if (currentVolume > 0) {
-            root.previousVolume = currentVolume;
+            saveVolumeFor(activeSourceKey, currentVolume);
             setVolume(0);
             return;
         }
-        setVolume(root.previousVolume > 0 ? root.previousVolume : 0.5);
+        const saved = savedVolumeFor(activeSourceKey);
+        setVolume(saved > 0 ? saved : 0.5);
     }
 
     function handleKeyEvent(event) {

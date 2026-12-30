@@ -30,6 +30,21 @@ Singleton {
             "text": "Material"
         }
     ]
+    readonly property string defaultSourceStyle: "auto"
+    readonly property var sourceStyles: [
+        {
+            "value": "auto",
+            "text": I18n.tr("Auto")
+        },
+        {
+            "value": "compact",
+            "text": I18n.tr("Compact")
+        },
+        {
+            "value": "pills",
+            "text": I18n.tr("Pills")
+        }
+    ]
 
     readonly property var titleFontDefaults: ({
             bento: "ui",

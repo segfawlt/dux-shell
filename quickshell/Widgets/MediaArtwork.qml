@@ -161,6 +161,7 @@ Item {
         function reveal(fromOpacity = 0) {
             if (status === Image.Ready && art !== "")
                 loaded = true;
+            opacity = fromOpacity;
             fadeIn.from = fromOpacity;
             fadeIn.restart();
         }

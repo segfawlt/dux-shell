@@ -163,18 +163,22 @@ MediaChromeBase {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        visible: !root.isStreamView
-        opacity: root.sourceFadeOpacity
+        opacity: root.sourceFadeOpacity * playbackSheet.controlsOpacity
+        visible: !root.isStreamView && (playbackSheet.controlsOpacity > 0 || !playbackSheet.opened)
+        enabled: !playbackSheet.opened
         player: root.player
+        transform: Translate {
+            x: playbackSheet.controlsShift
+        }
     }
 
     DButton {
         id: streamMuteButton
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        visible: root.isStreamView
-        opacity: root.sourceFadeOpacity
-        enabled: root.player.volumeAvailable
+        opacity: root.sourceFadeOpacity * playbackSheet.controlsOpacity
+        visible: root.isStreamView && (playbackSheet.controlsOpacity > 0 || !playbackSheet.opened)
+        enabled: root.player.volumeAvailable && !playbackSheet.opened
         buttonHeight: Theme.buttonHeightM
         variant: "tonal"
         iconName: root.player.volumeMuted ? "volume_up" : "volume_off"
@@ -183,12 +187,18 @@ MediaChromeBase {
         textColor: root.player.onAccentContainer
         focusRingColor: root.player.focusRing
         onClicked: root.player.toggleMute()
+        transform: Translate {
+            x: playbackSheet.controlsShift
+        }
     }
 
-    // Takes the hero's place, so opening it never moves the source row or the transport.
     MediaPlaybackSheet {
         id: playbackSheet
-        anchors.fill: hero
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: sourceGroup.bottom
+        anchors.topMargin: Theme.spacingL
+        anchors.bottom: parent.bottom
         player: root.player
         returnFocusItem: root.buttonForPanel(shownPanel)
     }
